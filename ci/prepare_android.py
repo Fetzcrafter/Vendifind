@@ -1,6 +1,7 @@
 """Passt das von `flutter create` erzeugte Android-Projekt an."""
 import pathlib
 import re
+import shutil
 import sys
 
 manifest = pathlib.Path("android/app/src/main/AndroidManifest.xml")
@@ -19,3 +20,6 @@ if count != 1:
     sys.exit("android:label nicht gefunden")
 
 manifest.write_text(text)
+
+# App-Icon (siehe design/make_icon.py) über das Flutter-Standardicon kopieren.
+shutil.copytree("ci/icon/res", "android/app/src/main/res", dirs_exist_ok=True)

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
@@ -10,11 +11,39 @@ import 'models.dart';
 // Vor einer Veröffentlichung braucht es einen eigenen Anbieter.
 const _userAgent = 'Vendifind-Test/0.1 (de.fetzcrafter.vendifind)';
 
+/// Höchstzahl an Treffern je Anfrage. Wird sie erreicht, ist der Bereich unvollständig.
+const osmLimit = 2000;
+
+/// Kantenlänge einer Kachel im Zwischenspeicher, in Grad.
+const osmCell = 0.05;
+
+/// Alle Kacheln, die den Ausschnitt berühren, als "y:x".
+List<String> osmCells(double south, double west, double north, double east) => [
+      for (var y = (south / osmCell).floor(); y <= (north / osmCell).floor(); y++)
+        for (var x = (west / osmCell).floor(); x <= (east / osmCell).floor(); x++) '$y:$x',
+    ];
+
+String osmCellOf(LatLng p) =>
+    '${(p.latitude / osmCell).floor()}:${(p.longitude / osmCell).floor()}';
+
+/// Kleinstes Rechteck (Süd, West, Nord, Ost) um die angegebenen Kacheln.
+(double, double, double, double) osmBounds(List<String> cells) {
+  final ys = [for (final c in cells) int.parse(c.split(':')[0])];
+  final xs = [for (final c in cells) int.parse(c.split(':')[1])];
+  return (
+    ys.reduce(min) * osmCell,
+    xs.reduce(min) * osmCell,
+    (ys.reduce(max) + 1) * osmCell,
+    (xs.reduce(max) + 1) * osmCell,
+  );
+}
+
 Future<List<Machine>> loadOsmMachines(double south, double west, double north, double east) async {
   final box = '($south,$west,$north,$east)';
-  final query = '[out:json][timeout:20];'
-      '(node["amenity"="vending_machine"]$box;node["amenity"="atm"]$box;);'
-      'out body 400;';
+  final query = '[out:json][timeout:25];'
+      '(node["amenity"="vending_machine"]$box;node["amenity"="atm"]$box;'
+      'nwr["shop"="vending_machine"]$box;nwr["shop"]["opening_hours"="24/7"]$box;);'
+      'out center $osmLimit;';
   final res = await http.post(
     Uri.parse('https://overpass-api.de/api/interpreter'),
     headers: {'User-Agent': _userAgent},
@@ -33,16 +62,22 @@ List<Machine> parseOsm(Map<String, dynamic> data) {
     final el = e as Map<String, dynamic>;
     final tags = (el['tags'] as Map<String, dynamic>?) ?? {};
     final category = categoryFromOsm(tags);
-    if (category == null || el['lat'] == null || el['lon'] == null) continue;
+    // Flächen (Gebäude) haben ihre Koordinate unter "center".
+    final at = (el['center'] as Map<String, dynamic>?) ?? el;
+    if (category == null || at['lat'] == null || at['lon'] == null) continue;
+    final type = el['type'] as String? ?? 'node';
+    final isShop = tags['shop'] != null;
     final operatorName = tags['operator'] ?? tags['brand'];
     result.add(Machine(
-      id: 'osm-${el['id']}',
+      id: type == 'node' ? 'osm-${el['id']}' : 'osm-$type-${el['id']}',
       name: (tags['name'] as String?) ??
-          (operatorName != null
-              ? '${category.label}-Automat ($operatorName)'
-              : '${category.label}-Automat'),
+          (isShop
+              ? (operatorName as String? ?? category.label)
+              : operatorName != null
+                  ? '${category.label}-Automat ($operatorName)'
+                  : '${category.label}-Automat'),
       category: category,
-      position: LatLng((el['lat'] as num).toDouble(), (el['lon'] as num).toDouble()),
+      position: LatLng((at['lat'] as num).toDouble(), (at['lon'] as num).toDouble()),
       source: Source.osm,
       openingHours: tags['opening_hours'] as String?,
       payments: [
@@ -86,4 +121,42 @@ Future<LatLng> currentPosition() async {
         const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 20)),
   );
   return LatLng(p.latitude, p.longitude);
+}
+
+/// Macht aus "192.168.0.5:8080" eine vollständige Adresse.
+String normalizeServerUrl(String input) {
+  var url = input.trim();
+  if (url.isEmpty) return '';
+  if (!url.contains('://')) url = 'http://$url';
+  return url.replaceAll(RegExp(r'/+$'), '');
+}
+
+Future<void> _post(Uri uri, Object body) async {
+  final response = await http
+      .post(uri,
+          headers: {'Content-Type': 'application/json', 'User-Agent': _userAgent},
+          body: jsonEncode(body))
+      .timeout(const Duration(seconds: 10));
+  if (response.statusCode >= 300) {
+    throw Exception('Server antwortet mit ${response.statusCode}.');
+  }
+}
+
+Future<void> uploadMachine(String server, Machine m) =>
+    _post(Uri.parse('$server/machines'), m.toJson());
+
+Future<void> uploadReport(String server, String machineId, String text) =>
+    _post(Uri.parse('$server/machines/${Uri.encodeComponent(machineId)}/reports'), {'text': text});
+
+Future<List<Machine>> loadServerMachines(String server) async {
+  final response = await http
+      .get(Uri.parse('$server/machines'), headers: {'User-Agent': _userAgent})
+      .timeout(const Duration(seconds: 10));
+  if (response.statusCode != 200) {
+    throw Exception('Server antwortet mit ${response.statusCode}.');
+  }
+  final data = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+  return [
+    for (final m in data['machines'] as List) Machine.fromJson(m as Map<String, dynamic>),
+  ];
 }

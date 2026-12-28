@@ -41,7 +41,11 @@ class _SuggestScreenState extends State<SuggestScreen> {
       source: Source.user,
       description: _description.text.trim(),
     ));
-    showMessage(context, 'Gespeichert, nur auf diesem Gerät.');
+    showMessage(
+        context,
+        state.serverUrl.isEmpty
+            ? 'Gespeichert, nur auf diesem Gerät.'
+            : 'Gespeichert, wird an den Server gesendet.');
     Navigator.pop(context);
   }
 
