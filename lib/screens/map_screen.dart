@@ -1,0 +1,277 @@
+import 'dart:math';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
+
+import '../models.dart';
+import '../services.dart';
+import '../state.dart';
+import '../widgets.dart';
+import 'detail_screen.dart';
+import 'suggest_screen.dart';
+
+class Cluster {
+  Cluster(this.machines);
+  final List<Machine> machines;
+
+  LatLng get center => LatLng(
+        machines.map((m) => m.position.latitude).reduce((a, b) => a + b) / machines.length,
+        machines.map((m) => m.position.longitude).reduce((a, b) => a + b) / machines.length,
+      );
+}
+
+/// Fasst Marker in einem Raster zusammen, das mit dem Zoom feiner wird.
+List<Cluster> clusterMachines(List<Machine> machines, double zoom) {
+  if (zoom >= 15) return [for (final m in machines) Cluster([m])];
+  final cell = 60 * 360 / (256 * pow(2, zoom));
+  final grid = <String, List<Machine>>{};
+  for (final m in machines) {
+    final key = '${(m.position.latitude / cell).floor()}:${(m.position.longitude / cell).floor()}';
+    (grid[key] ??= []).add(m);
+  }
+  return [for (final list in grid.values) Cluster(list)];
+}
+
+class MapScreen extends StatefulWidget {
+  const MapScreen({super.key});
+
+  @override
+  State<MapScreen> createState() => _MapScreenState();
+}
+
+class _MapScreenState extends State<MapScreen> {
+  final _map = MapController();
+  double _zoom = 14;
+  String? _selectedId;
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    mapTarget.addListener(_onTarget);
+  }
+
+  @override
+  void dispose() {
+    mapTarget.removeListener(_onTarget);
+    _map.dispose();
+    super.dispose();
+  }
+
+  void _onTarget() {
+    final target = mapTarget.value;
+    if (target == null) return;
+    _moveTo(target, 15);
+  }
+
+  void _moveTo(LatLng target, double zoom) {
+    _map.move(target, zoom);
+    setState(() => _zoom = zoom);
+  }
+
+  Future<void> _locate() async {
+    final state = AppScope.of(context);
+    try {
+      final p = await currentPosition();
+      if (!mounted) return;
+      state.setUserPosition(p);
+      _moveTo(p, 15);
+    } catch (e) {
+      state.logError(errorText(e));
+      if (mounted) showMessage(context, errorText(e));
+    }
+  }
+
+  Future<void> _loadOsm() async {
+    final state = AppScope.of(context);
+    if (_map.camera.zoom < 12) {
+      showMessage(context, 'Bitte näher heranzoomen.');
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      final b = _map.camera.visibleBounds;
+      final list = await loadOsmMachines(b.south, b.west, b.north, b.east);
+      final added = state.mergeOsm(list);
+      if (mounted) {
+        showMessage(context, '${list.length} Automaten aus OpenStreetMap, davon $added neu.');
+      }
+    } catch (e) {
+      state.logError(errorText(e));
+      if (mounted) showMessage(context, errorText(e));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final machines = state.visible;
+    final selected = machines.where((m) => m.id == _selectedId).firstOrNull;
+    final clusters = clusterMachines(machines, _zoom);
+
+    return Stack(
+      children: [
+        FlutterMap(
+          mapController: _map,
+          options: MapOptions(
+            initialCenter: state.center,
+            initialZoom: 14,
+            minZoom: 3,
+            maxZoom: 19,
+            interactionOptions: const InteractionOptions(
+                flags: InteractiveFlag.all & ~InteractiveFlag.rotate),
+            onTap: (_, __) => setState(() => _selectedId = null),
+            onPositionChanged: (camera, _) {
+              if ((camera.zoom - _zoom).abs() >= 0.5) setState(() => _zoom = camera.zoom);
+            },
+          ),
+          children: [
+            TileLayer(
+              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+              userAgentPackageName: 'de.fetzcrafter.vendifind',
+              tileBuilder: Theme.of(context).brightness == Brightness.dark
+                  ? darkModeTileBuilder
+                  : null,
+            ),
+            MarkerLayer(
+              markers: [
+                if (state.userPosition != null)
+                  Marker(
+                    point: state.userPosition!,
+                    width: 22,
+                    height: 22,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: Colors.blue,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 3),
+                      ),
+                    ),
+                  ),
+                for (final c in clusters) _marker(c),
+              ],
+            ),
+            const SimpleAttributionWidget(source: Text('OpenStreetMap-Mitwirkende')),
+          ],
+        ),
+        SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SizedBox(height: 8),
+              const CategoryChips(scroll: true),
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  children: [
+                    FilledButton.tonalIcon(
+                      onPressed: _loading ? null : _loadOsm,
+                      icon: _loading
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.download_outlined),
+                      label: const Text('Echte Automaten laden'),
+                    ),
+                  ],
+                ),
+              ),
+              if (state.debugOverlay)
+                Container(
+                  color: Colors.black87,
+                  padding: const EdgeInsets.all(8),
+                  child: Text(
+                    'Zoom ${_zoom.toStringAsFixed(1)} · sichtbar nach Filter ${machines.length} · '
+                    'Marker ${clusters.length} · gesamt ${state.all.length}',
+                    style: const TextStyle(color: Colors.greenAccent, fontSize: 12),
+                  ),
+                ),
+              const Spacer(),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 28),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    FloatingActionButton.small(
+                      heroTag: 'locate',
+                      tooltip: 'Mein Standort',
+                      onPressed: _locate,
+                      child: const Icon(Icons.my_location),
+                    ),
+                    const SizedBox(height: 8),
+                    FloatingActionButton.small(
+                      heroTag: 'add',
+                      tooltip: 'Automat vorschlagen',
+                      onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute<void>(
+                              builder: (_) => SuggestScreen(start: _map.camera.center))),
+                      child: const Icon(Icons.add_location_alt_outlined),
+                    ),
+                    if (selected != null) ...[
+                      const SizedBox(height: 8),
+                      MachineTile(
+                        machine: selected,
+                        onTap: () => openMachine(context, selected),
+                        trailing: const Icon(Icons.chevron_right),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Marker _marker(Cluster c) {
+    if (c.machines.length > 1) {
+      return Marker(
+        point: c.center,
+        width: 48,
+        height: 48,
+        child: GestureDetector(
+          onTap: () => _moveTo(c.center, min(_zoom + 2, 19)),
+          child: CircleAvatar(
+            backgroundColor: Colors.white,
+            foregroundColor: Colors.black,
+            child: Text('${c.machines.length}',
+                style: const TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ),
+      );
+    }
+    final m = c.machines.single;
+    final selected = m.id == _selectedId;
+    return Marker(
+      point: m.position,
+      width: 48,
+      height: 48,
+      child: Semantics(
+        button: true,
+        label: m.name,
+        child: GestureDetector(
+          onTap: () => setState(() => _selectedId = m.id),
+          child: Center(
+            child: Container(
+              width: selected ? 46 : 36,
+              height: selected ? 46 : 36,
+              decoration: BoxDecoration(
+                color: m.category.color,
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: selected ? 3 : 1),
+              ),
+              child: Icon(m.category.icon, color: Colors.black, size: 20),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

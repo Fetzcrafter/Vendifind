@@ -1,0 +1,322 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/material.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'demo_data.dart';
+import 'models.dart';
+
+// SHA-256 des Entwicklerpassworts. Nur eine Hürde gegen Zufall, kein echter Schutz.
+const _devHash = 'ddb491064e62e4db1ac161e6cbbbb420aec09f8e3ea8bf9d47d33a2647edcce3';
+
+bool isDevPassword(String input) => sha256.convert(utf8.encode(input)).toString() == _devHash;
+
+class Filter {
+  Set<Category> categories = {};
+  bool openOnly = false;
+  bool verifiedOnly = false;
+  String? payment;
+  double? radiusKm;
+
+  bool get active =>
+      categories.isNotEmpty || openOnly || verifiedOnly || payment != null || radiusKm != null;
+}
+
+List<Machine> applyFilter(
+  Iterable<Machine> machines,
+  Filter f, {
+  required LatLng reference,
+  required DateTime now,
+  required bool adult,
+}) {
+  const distance = Distance();
+  return machines.where((m) {
+    if (m.category.adult && !adult) return false;
+    if (f.categories.isNotEmpty && !f.categories.contains(m.category)) return false;
+    if (f.openOnly && m.isOpen(now) != true) return false;
+    if (f.verifiedOnly && !m.verified) return false;
+    if (f.payment != null && !m.payments.contains(f.payment)) return false;
+    final r = f.radiusKm;
+    if (r != null && distance.as(LengthUnit.Meter, reference, m.position) > r * 1000) return false;
+    return true;
+  }).toList();
+}
+
+class AppState extends ChangeNotifier {
+  late SharedPreferences _prefs;
+
+  final List<Machine> _demo = [];
+  final Map<String, Machine> _osm = {};
+  final List<Machine> _own = [];
+  Set<String> favorites = {};
+  Map<String, int> votes = {};
+  Map<String, List<Product>> addedProducts = {};
+  Map<String, String> reports = {};
+  Map<String, DateTime> confirmations = {};
+  final Filter filter = Filter();
+
+  LatLng center = defaultCenter;
+  LatLng? userPosition;
+
+  bool adult = false;
+  ThemeMode themeMode = ThemeMode.dark;
+  bool materialYou = false;
+  bool reduceAnimations = false;
+
+  bool devUnlocked = false;
+  bool demoPreorder = false;
+  bool demoAgeProof = false;
+  bool debugOverlay = false;
+  bool performanceOverlay = false;
+  int devFailures = 0;
+  DateTime? devLockedUntil;
+  final List<String> errorLog = [];
+
+  Future<void> load() async {
+    _prefs = await SharedPreferences.getInstance();
+    try {
+      _read();
+    } catch (e) {
+      logError('Gespeicherte Daten nicht lesbar: $e');
+    }
+    _resetDemo();
+  }
+
+  void _read() {
+    adult = _prefs.getBool('adult') ?? false;
+    themeMode = ThemeMode.values.byName(_prefs.getString('theme') ?? 'dark');
+    materialYou = _prefs.getBool('materialYou') ?? false;
+    reduceAnimations = _prefs.getBool('reduceAnimations') ?? false;
+    demoPreorder = _prefs.getBool('demoPreorder') ?? false;
+    demoAgeProof = _prefs.getBool('demoAgeProof') ?? false;
+    devFailures = _prefs.getInt('devFailures') ?? 0;
+    final locked = _prefs.getInt('devLockedUntil');
+    devLockedUntil = locked == null ? null : DateTime.fromMillisecondsSinceEpoch(locked);
+    favorites = (_prefs.getStringList('favorites') ?? []).toSet();
+    final lat = _prefs.getDouble('lat');
+    final lon = _prefs.getDouble('lon');
+    if (lat != null && lon != null) center = LatLng(lat, lon);
+    Map<String, dynamic> map(String key) =>
+        jsonDecode(_prefs.getString(key) ?? '{}') as Map<String, dynamic>;
+    votes = map('votes').map((k, v) => MapEntry(k, v as int));
+    reports = map('reports').map((k, v) => MapEntry(k, v as String));
+    confirmations = map('confirmations').map((k, v) => MapEntry(k, DateTime.parse(v as String)));
+    addedProducts = map('addedProducts').map((k, v) =>
+        MapEntry(k, (v as List).map((p) => Product.fromJson(p as Map<String, dynamic>)).toList()));
+    _own.addAll((jsonDecode(_prefs.getString('own') ?? '[]') as List)
+        .map((m) => Machine.fromJson(m as Map<String, dynamic>)));
+    // Geladene OSM-Automaten merken, damit Favoriten einen Neustart überstehen.
+    for (final m in jsonDecode(_prefs.getString('osmFavorites') ?? '[]') as List) {
+      final machine = Machine.fromJson(m as Map<String, dynamic>);
+      _osm[machine.id] = machine;
+    }
+  }
+
+  void _resetDemo() {
+    _demo
+      ..clear()
+      ..addAll(demoMachines(center));
+  }
+
+  List<Machine> get all => [..._demo, ..._osm.values, ..._own];
+
+  List<Machine> get visible => applyFilter(all, filter,
+      reference: userPosition ?? center, now: DateTime.now(), adult: adult);
+
+  List<Machine> get favoriteMachines => all.where((m) => favorites.contains(m.id)).toList();
+
+  List<Product> productsOf(Machine m) => [...m.products, ...?addedProducts[m.id]];
+
+  double? distanceTo(Machine m) => userPosition == null
+      ? null
+      : const Distance().as(LengthUnit.Meter, userPosition!, m.position);
+
+  void changed() => notifyListeners();
+
+  void _saveJson(String key, Object value) => _prefs.setString(key, jsonEncode(value));
+
+  void _saveOsmFavorites() => _saveJson('osmFavorites',
+      _osm.values.where((m) => favorites.contains(m.id)).map((m) => m.toJson()).toList());
+
+  void toggleFavorite(String id) {
+    if (!favorites.remove(id)) favorites.add(id);
+    _prefs.setStringList('favorites', favorites.toList());
+    _saveOsmFavorites();
+    notifyListeners();
+  }
+
+  void confirmAdult() {
+    adult = true;
+    _prefs.setBool('adult', true);
+    notifyListeners();
+  }
+
+  void revokeAdult() {
+    adult = false;
+    filter.categories.removeWhere((c) => c.adult);
+    _prefs.setBool('adult', false);
+    notifyListeners();
+  }
+
+  /// Eine Stimme pro Angabe und Gerät. Erneutes Antippen nimmt sie zurück.
+  void vote(String key, int value) {
+    if (votes[key] == value) {
+      votes.remove(key);
+    } else {
+      votes[key] = value;
+    }
+    _saveJson('votes', votes);
+    notifyListeners();
+  }
+
+  void addProduct(String machineId, Product product) {
+    (addedProducts[machineId] ??= []).add(product);
+    _saveJson('addedProducts',
+        addedProducts.map((k, v) => MapEntry(k, v.map((p) => p.toJson()).toList())));
+    notifyListeners();
+  }
+
+  void report(String machineId, String? text) {
+    if (text == null) {
+      reports.remove(machineId);
+    } else {
+      reports[machineId] = text;
+    }
+    _saveJson('reports', reports);
+    notifyListeners();
+  }
+
+  void confirm(String machineId) {
+    confirmations[machineId] = DateTime.now();
+    reports.remove(machineId);
+    _saveJson('confirmations', confirmations.map((k, v) => MapEntry(k, v.toIso8601String())));
+    _saveJson('reports', reports);
+    notifyListeners();
+  }
+
+  void addOwnMachine(Machine m) {
+    _own.add(m);
+    _saveJson('own', _own.map((e) => e.toJson()).toList());
+    notifyListeners();
+  }
+
+  int mergeOsm(List<Machine> machines) {
+    var added = 0;
+    for (final m in machines) {
+      if (!_osm.containsKey(m.id)) added++;
+      _osm[m.id] = m;
+    }
+    notifyListeners();
+    return added;
+  }
+
+  void setUserPosition(LatLng p) {
+    userPosition = p;
+    notifyListeners();
+  }
+
+  void moveDemoData(LatLng p) {
+    center = p;
+    _prefs.setDouble('lat', p.latitude);
+    _prefs.setDouble('lon', p.longitude);
+    _resetDemo();
+    notifyListeners();
+  }
+
+  void setTheme(ThemeMode mode) {
+    themeMode = mode;
+    _prefs.setString('theme', mode.name);
+    notifyListeners();
+  }
+
+  void setFlag(String key, bool value) {
+    switch (key) {
+      case 'materialYou':
+        materialYou = value;
+      case 'reduceAnimations':
+        reduceAnimations = value;
+      case 'demoPreorder':
+        demoPreorder = value;
+      case 'demoAgeProof':
+        demoAgeProof = value;
+    }
+    _prefs.setBool(key, value);
+    notifyListeners();
+  }
+
+  Duration get devLockRemaining {
+    final until = devLockedUntil;
+    if (until == null) return Duration.zero;
+    final d = until.difference(DateTime.now());
+    return d.isNegative ? Duration.zero : d;
+  }
+
+  bool tryUnlockDev(String password) {
+    if (devLockRemaining > Duration.zero) return false;
+    if (isDevPassword(password)) {
+      devUnlocked = true;
+      devFailures = 0;
+      _prefs.setInt('devFailures', 0);
+      notifyListeners();
+      return true;
+    }
+    devFailures++;
+    if (devFailures >= 5) {
+      devFailures = 0;
+      devLockedUntil = DateTime.now().add(const Duration(minutes: 1));
+      _prefs.setInt('devLockedUntil', devLockedUntil!.millisecondsSinceEpoch);
+    }
+    _prefs.setInt('devFailures', devFailures);
+    return false;
+  }
+
+  /// Sperren schaltet auch Demos und Anzeigen wieder ab.
+  void lockDev() {
+    devUnlocked = false;
+    debugOverlay = false;
+    performanceOverlay = false;
+    setFlag('demoPreorder', false);
+    setFlag('demoAgeProof', false);
+  }
+
+  void logError(String message) {
+    errorLog.add('${DateTime.now().toIso8601String()}  $message');
+    if (errorLog.length > 100) errorLog.removeAt(0);
+  }
+
+  Future<void> clearData() async {
+    await _prefs.clear();
+    favorites = {};
+    votes = {};
+    addedProducts = {};
+    reports = {};
+    confirmations = {};
+    _own.clear();
+    _osm.clear();
+    adult = false;
+    center = defaultCenter;
+    themeMode = ThemeMode.dark;
+    materialYou = false;
+    reduceAnimations = false;
+    demoPreorder = false;
+    demoAgeProof = false;
+    filter
+      ..categories = {}
+      ..openOnly = false
+      ..verifiedOnly = false
+      ..payment = null
+      ..radiusKm = null;
+    _resetDemo();
+    notifyListeners();
+  }
+}
+
+class AppScope extends InheritedNotifier<AppState> {
+  const AppScope({super.key, required AppState state, required super.child})
+      : super(notifier: state);
+
+  static AppState of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<AppScope>()!.notifier!;
+}

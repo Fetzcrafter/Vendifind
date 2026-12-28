@@ -1,0 +1,235 @@
+import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../models.dart';
+import '../state.dart';
+import '../widgets.dart';
+import 'demo_screens.dart';
+
+Future<void> openMachine(BuildContext context, Machine m) async {
+  if (m.category.adult && !await ensureAdult(context)) return;
+  if (!context.mounted) return;
+  await Navigator.push(
+      context, MaterialPageRoute<void>(builder: (_) => DetailScreen(machine: m)));
+}
+
+class DetailScreen extends StatelessWidget {
+  const DetailScreen({super.key, required this.machine});
+
+  final Machine machine;
+
+  Future<void> _route(BuildContext context) async {
+    final p = machine.position;
+    final uri = Uri.https('www.google.com', '/maps/dir/',
+        {'api': '1', 'destination': '${p.latitude},${p.longitude}'});
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!ok && context.mounted) showMessage(context, 'Keine passende App gefunden.');
+  }
+
+  Future<void> _addPrice(BuildContext context) async {
+    final state = AppScope.of(context);
+    final product = await showDialog<Product>(
+        context: context, builder: (_) => const _PriceDialog());
+    if (product != null) state.addProduct(machine.id, product);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final products = state.productsOf(machine);
+    final favorite = state.favorites.contains(machine.id);
+    final confirmed = state.confirmations[machine.id];
+    final report = state.reports[machine.id];
+
+    Widget title(String text) => Padding(
+          padding: const EdgeInsets.only(top: 20, bottom: 8),
+          child: Text(text, style: Theme.of(context).textTheme.titleMedium),
+        );
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(machine.category.label),
+        actions: [
+          IconButton(
+            tooltip: favorite ? 'Aus Favoriten entfernen' : 'Zu Favoriten hinzufügen',
+            icon: AnimatedSwitcher(
+              duration: MediaQuery.of(context).disableAnimations
+                  ? Duration.zero
+                  : const Duration(milliseconds: 200),
+              transitionBuilder: (child, a) => ScaleTransition(scale: a, child: child),
+              child: Icon(favorite ? Icons.favorite : Icons.favorite_border,
+                  key: ValueKey(favorite)),
+            ),
+            onPressed: () => state.toggleFavorite(machine.id),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text(machine.name, style: Theme.of(context).textTheme.headlineSmall),
+          const SizedBox(height: 8),
+          Text(statusLine(state, machine)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            children: [
+              Chip(label: Text(sourceLabel(machine))),
+              if (machine.verified) const Chip(label: Text('Betreiber verifiziert (Beispiel)')),
+              if (confirmed != null)
+                Chip(
+                    label: Text(
+                        'Von dir bestätigt am ${confirmed.day}.${confirmed.month}.${confirmed.year}')),
+            ],
+          ),
+          if (machine.description.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(machine.description),
+          ],
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: () => _route(context),
+            icon: const Icon(Icons.navigation_outlined),
+            label: const Text('Route'),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton(
+                  onPressed: () {
+                    state.confirm(machine.id);
+                    showMessage(context, 'Bestätigt (nur auf diesem Gerät gespeichert).');
+                  },
+                  child: const Text('Alles stimmt')),
+              if (report == null) ...[
+                OutlinedButton(
+                    onPressed: () => state.report(machine.id, 'Als leer gemeldet'),
+                    child: const Text('Leer')),
+                OutlinedButton(
+                    onPressed: () => state.report(machine.id, 'Als defekt gemeldet'),
+                    child: const Text('Defekt')),
+              ] else
+                OutlinedButton(
+                    onPressed: () => state.report(machine.id, null),
+                    child: const Text('Meldung zurücknehmen')),
+            ],
+          ),
+          title('Öffnungszeiten'),
+          Text(machine.openingHours ?? 'Unbekannt'),
+          title('Produkte und Preise'),
+          if (products.isEmpty) const Text('Noch keine Angaben.'),
+          for (var i = 0; i < products.length; i++) _productCard(context, state, products[i], i),
+          OutlinedButton.icon(
+            onPressed: () => _addPrice(context),
+            icon: const Icon(Icons.add),
+            label: const Text('Produkt oder Preis ergänzen'),
+          ),
+          title('Zahlungsarten'),
+          if (machine.payments.isEmpty)
+            const Text('Unbekannt')
+          else
+            Wrap(spacing: 8, children: [for (final p in machine.payments) Chip(label: Text(p))]),
+          if (state.demoPreorder) ...[
+            title('Demo'),
+            FilledButton.tonalIcon(
+              onPressed: () => Navigator.push(context,
+                  MaterialPageRoute<void>(builder: (_) => PreorderDemo(machine: machine))),
+              icon: const Icon(Icons.shopping_bag_outlined),
+              label: const Text('Vorbestellen (Demo)'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _productCard(BuildContext context, AppState state, Product p, int index) {
+    final key = '${machine.id}#$index';
+    final mine = state.votes[key] ?? 0;
+    return Card(
+      child: ListTile(
+        title: Text('${p.name} · ${formatPrice(p.price)}'),
+        subtitle: Text(p.fromOperator ? 'Vom Betreiber (Beispiel)' : 'Aus der Community'),
+        trailing: p.fromOperator
+            ? null
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextButton.icon(
+                    onPressed: () => state.vote(key, 1),
+                    icon: Icon(mine == 1 ? Icons.thumb_up : Icons.thumb_up_outlined, size: 18),
+                    label: Text('${p.up + (mine == 1 ? 1 : 0)}'),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => state.vote(key, -1),
+                    icon: Icon(mine == -1 ? Icons.thumb_down : Icons.thumb_down_outlined, size: 18),
+                    label: Text('${p.down + (mine == -1 ? 1 : 0)}'),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+}
+
+double? parsePrice(String text) {
+  final value = double.tryParse(text.trim().replaceAll(',', '.'));
+  return value == null || !value.isFinite || value <= 0 || value > 1000 ? null : value;
+}
+
+class _PriceDialog extends StatefulWidget {
+  const _PriceDialog();
+
+  @override
+  State<_PriceDialog> createState() => _PriceDialogState();
+}
+
+class _PriceDialogState extends State<_PriceDialog> {
+  final _name = TextEditingController();
+  final _price = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _price.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Preis angeben'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+              controller: _name,
+              maxLength: 40,
+              decoration: const InputDecoration(labelText: 'Produkt')),
+          TextField(
+            controller: _price,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(labelText: 'Preis in €', errorText: _error),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen')),
+        FilledButton(
+          onPressed: () {
+            final price = parsePrice(_price.text);
+            if (_name.text.trim().isEmpty || price == null) {
+              setState(() => _error = 'Bitte Produkt und gültigen Preis eingeben');
+              return;
+            }
+            Navigator.pop(context, Product(_name.text.trim(), price));
+          },
+          child: const Text('Speichern'),
+        ),
+      ],
+    );
+  }
+}
