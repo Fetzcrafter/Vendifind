@@ -120,7 +120,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           const ListTile(
             title: Text('Datenschutz (Testversion)'),
             subtitle: Text('Kein Konto, kein Tracking. Kartenbilder, Adresssuche und '
-                das Laden der Automaten fragen Server von OpenStreetMap und Overpass an; '
+                'das Laden der Automaten fragen Server von OpenStreetMap und Overpass an; '
                 'dabei sehen diese deine IP-Adresse und den gesuchten Bereich.'),
           ),
           ListTile(
