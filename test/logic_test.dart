@@ -1,0 +1,90 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:vendifind/demo_data.dart';
+import 'package:vendifind/main.dart';
+import 'package:vendifind/models.dart';
+import 'package:vendifind/screens/detail_screen.dart';
+import 'package:vendifind/screens/map_screen.dart';
+import 'package:vendifind/services.dart';
+import 'package:vendifind/state.dart';
+
+void main() {
+  test('Öffnungszeiten, auch über Mitternacht', () {
+    final night = DateTime(2026, 1, 1, 23, 30);
+    final noon = DateTime(2026, 1, 1, 12);
+    expect(evaluateOpeningHours('24/7', noon), true);
+    expect(evaluateOpeningHours('06:00-22:00', night), false);
+    expect(evaluateOpeningHours('22:00-04:00', night), true);
+    expect(evaluateOpeningHours('22:00-04:00', noon), false);
+    expect(evaluateOpeningHours('Mo-Fr 08:00-18:00', noon), isNull);
+    expect(evaluateOpeningHours(null, noon), isNull);
+  });
+
+  test('18+-Automaten sind ohne Bestätigung ausgeblendet', () {
+    final machines = demoMachines(defaultCenter);
+    final hidden = applyFilter(machines, Filter(),
+        reference: defaultCenter, now: DateTime(2026), adult: false);
+    final shown = applyFilter(machines, Filter(),
+        reference: defaultCenter, now: DateTime(2026), adult: true);
+    expect(hidden.any((m) => m.category.adult), false);
+    expect(shown.length, machines.length);
+  });
+
+  test('Filter nach Kategorie und Umkreis', () {
+    final filter = Filter()
+      ..categories = {Category.food}
+      ..radiusKm = 1;
+    expect(
+        applyFilter(demoMachines(defaultCenter), filter,
+            reference: defaultCenter, now: DateTime(2026), adult: true),
+        isEmpty);
+  });
+
+  test('OSM-Daten werden zugeordnet, Parkautomaten ignoriert', () {
+    final list = parseOsm({
+      'elements': [
+        {'id': 1, 'lat': 50.0, 'lon': 8.0, 'tags': {'amenity': 'vending_machine', 'vending': 'cigarettes'}},
+        {'id': 2, 'lat': 50.0, 'lon': 8.0, 'tags': {'amenity': 'atm'}},
+        {'id': 3, 'lat': 50.0, 'lon': 8.0, 'tags': {'amenity': 'vending_machine', 'vending': 'parking_tickets'}},
+      ]
+    });
+    expect(list.map((m) => m.category), [Category.tobacco, Category.atm]);
+  });
+
+  test('Preise: Komma erlaubt, Unsinn abgelehnt', () {
+    expect(parsePrice('1,50'), 1.5);
+    expect(parsePrice('0'), isNull);
+    expect(parsePrice('abc'), isNull);
+    expect(parsePrice('NaN'), isNull);
+  });
+
+  test('Cluster fassen bei kleinem Zoom zusammen', () {
+    final machines = demoMachines(defaultCenter);
+    expect(clusterMachines(machines, 16).length, machines.length);
+    expect(clusterMachines(machines, 8).length, lessThan(machines.length));
+  });
+
+  test('Dev-Menü: falsches Passwort sperrt nach fünf Versuchen', () async {
+    SharedPreferences.setMockInitialValues({});
+    final state = AppState();
+    await state.load();
+    for (var i = 0; i < 5; i++) {
+      expect(state.tryUnlockDev('falsch'), false);
+    }
+    expect(state.devLockRemaining, greaterThan(Duration.zero));
+  });
+
+  testWidgets('App startet und die vier Reiter sind erreichbar', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final state = AppState();
+    await state.load();
+    await tester.pumpWidget(AppScope(state: state, child: const VendifindApp()));
+    await tester.pump();
+    for (final label in ['Suche', 'Favoriten', 'Profil']) {
+      await tester.tap(find.widgetWithText(NavigationDestination, label));
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    expect(find.text('Testversion ohne Konto'), findsOneWidget);
+  });
+}
