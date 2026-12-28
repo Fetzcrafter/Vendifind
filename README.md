@@ -10,7 +10,9 @@ Android-App (Flutter), die Verkaufs-, Geld- und andere Automaten auf einer Karte
 
 - Karte (OpenStreetMap) mit zusammengefassten Markern und eigenem Standort
 - Automaten, Automatenkioske und 24/7-Läden automatisch aus OpenStreetMap laden und auf dem Gerät speichern
-- Kategorien: Snack, Getränke, Lebensmittel, Kiosk, Laden 24/7, Tabak und Vape (18+, Selbstauskunft), Geld, Universal
+- Eigener Test-Server (PC oder in der App): siehe `server/README.md`.
+
+Kategorien: Snack, Getränke, Lebensmittel, Kiosk, Laden 24/7, Tabak und Vape (18+, Selbstauskunft), Geld, Universal
 - Ortssuche und Filter: geöffnet, verifiziert, Zahlungsart, Umkreis
 - Automatenprofil mit Route, Preisen, Abstimmung und Leer/Defekt-Meldung
 - Favoriten und eigene Automaten eintragen

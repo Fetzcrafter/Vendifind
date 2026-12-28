@@ -1,9 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:vendifind_server/vendifind_server.dart';
 
 import 'demo_data.dart';
 import 'models.dart';
@@ -51,6 +55,12 @@ class AppState extends ChangeNotifier {
   final List<Machine> _demo = [];
   final Map<String, Machine> _osm = {};
   final List<Machine> _own = [];
+
+  /// Einträge vom Server, nur im Arbeitsspeicher.
+  final Map<String, Machine> _shared = {};
+  String serverUrl = '';
+  VendifindServer? localServer;
+  List<String> localAddresses = [];
   /// Kachel -> Zeitpunkt des Ladens.
   final Map<String, DateTime> _loadedCells = {};
   bool autoLoad = true;
@@ -96,6 +106,7 @@ class AppState extends ChangeNotifier {
     themeMode = ThemeMode.values.byName(_prefs.getString('theme') ?? 'dark');
     materialYou = _prefs.getBool('materialYou') ?? false;
     reduceAnimations = _prefs.getBool('reduceAnimations') ?? false;
+    serverUrl = _prefs.getString('serverUrl') ?? '';
     autoLoad = _prefs.getBool('autoLoad') ?? true;
     showDemo = _prefs.getBool('showDemo') ?? false;
     demoPreorder = _prefs.getBool('demoPreorder') ?? false;
@@ -135,7 +146,69 @@ class AppState extends ChangeNotifier {
       ..addAll(demoMachines(center));
   }
 
-  List<Machine> get all => [if (showDemo) ..._demo, ..._osm.values, ..._own];
+  List<Machine> get all {
+    final own = {for (final m in _own) m.id};
+    return [
+      if (showDemo) ..._demo,
+      ..._osm.values,
+      ..._own,
+      ..._shared.values.where((m) => !own.contains(m.id)),
+    ];
+  }
+
+  void setServerUrl(String input) {
+    serverUrl = normalizeServerUrl(input);
+    _shared.clear();
+    _prefs.setString('serverUrl', serverUrl);
+    notifyListeners();
+  }
+
+  /// Schickt eigene Einträge an den Server und holt alle zurück.
+  Future<int> syncServer() async {
+    final server = serverUrl;
+    if (server.isEmpty) return 0;
+    for (final m in List.of(_own)) {
+      await uploadMachine(server, m);
+    }
+    final list = await loadServerMachines(server);
+    // Wurde inzwischen ein anderer Server eingetragen, das Ergebnis verwerfen.
+    if (server != serverUrl) return 0;
+    _shared
+      ..clear()
+      ..addEntries(list.map((m) => MapEntry(m.id, m)));
+    notifyListeners();
+    return list.length;
+  }
+
+  /// Abgleich im Hintergrund, Fehler landen nur im Protokoll.
+  void syncQuietly() {
+    unawaited(syncServer().then<void>((_) {}).catchError((Object e) => logError('Server: $e')));
+  }
+
+  Future<void> startLocalServer() async {
+    if (localServer != null) return;
+    final dir = await getApplicationSupportDirectory();
+    final server = VendifindServer(File('${dir.path}/server.json'));
+    await server.start();
+    localServer = server;
+    final interfaces = await NetworkInterface.list(type: InternetAddressType.IPv4);
+    localAddresses = [
+      for (final i in interfaces)
+        for (final a in i.addresses) 'http://${a.address}:${server.port}',
+    ];
+    setServerUrl('http://127.0.0.1:${server.port}');
+    syncQuietly();
+  }
+
+  Future<void> stopLocalServer() async {
+    final server = localServer;
+    if (server == null) return;
+    localServer = null;
+    localAddresses = [];
+    if (serverUrl == 'http://127.0.0.1:${server.port}') setServerUrl('');
+    await server.stop();
+    notifyListeners();
+  }
 
   List<Machine> get visible => applyFilter(all, filter,
       reference: userPosition ?? center, now: DateTime.now(), adult: adult);
@@ -198,6 +271,11 @@ class AppState extends ChangeNotifier {
       reports.remove(machineId);
     } else {
       reports[machineId] = text;
+      final shared = _shared.containsKey(machineId) || _own.any((m) => m.id == machineId);
+      if (serverUrl.isNotEmpty && shared) {
+        unawaited(uploadReport(serverUrl, machineId, text)
+            .catchError((Object e) => logError('Meldung nicht gesendet: $e')));
+      }
     }
     _saveJson('reports', reports);
     notifyListeners();
@@ -215,6 +293,7 @@ class AppState extends ChangeNotifier {
     _own.add(m);
     _saveJson('own', _own.map((e) => e.toJson()).toList());
     notifyListeners();
+    if (serverUrl.isNotEmpty) syncQuietly();
   }
 
   /// Kacheln, die noch nie oder vor zu langer Zeit geladen wurden.
@@ -333,6 +412,9 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> clearData() async {
+    await stopLocalServer();
+    serverUrl = '';
+    _shared.clear();
     await _prefs.clear();
     favorites = {};
     votes = {};

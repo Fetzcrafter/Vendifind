@@ -47,6 +47,57 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  Future<void> _editServer() async {
+    final state = AppScope.of(context);
+    var input = state.serverUrl;
+    final url = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Server-Adresse'),
+        content: TextFormField(
+          initialValue: input,
+          keyboardType: TextInputType.url,
+          autocorrect: false,
+          onChanged: (v) => input = v,
+          decoration: const InputDecoration(
+              hintText: '192.168.0.5:8080',
+              helperText: 'Deine eingetragenen Automaten und neue Meldungen\n'
+                  'werden an diesen Server gesendet. Leer = keiner.',
+              helperMaxLines: 3),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, input), child: const Text('Speichern')),
+        ],
+      ),
+    );
+    if (url == null || !mounted) return;
+    state.setServerUrl(url);
+    if (state.serverUrl.isNotEmpty) await _sync();
+  }
+
+  Future<void> _sync() async {
+    final state = AppScope.of(context);
+    try {
+      final count = await state.syncServer();
+      if (mounted) showMessage(context, 'Abgeglichen: $count Einträge auf dem Server.');
+    } catch (e) {
+      state.logError(errorText(e));
+      if (mounted) showMessage(context, errorText(e));
+    }
+  }
+
+  Future<void> _toggleServer(bool on) async {
+    final state = AppScope.of(context);
+    try {
+      on ? await state.startLocalServer() : await state.stopLocalServer();
+    } catch (e) {
+      state.logError(errorText(e));
+      if (mounted) showMessage(context, errorText(e));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
@@ -65,8 +116,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
             child: ListTile(
               leading: Icon(Icons.science_outlined),
               title: Text('Testversion ohne Konto'),
-              subtitle: Text('Anmeldung und gemeinsame Daten kommen mit dem Server. '
-                  'Alles, was du einträgst, bleibt auf diesem Gerät.'),
+              subtitle: Text('Anmeldung kommt später. Deine Eingaben bleiben auf diesem Gerät, '
+                  'außer du verbindest unten einen Server.'),
             ),
           ),
           title('Darstellung'),
@@ -97,6 +148,27 @@ class _ProfileScreenState extends State<ProfileScreen> {
             value: state.autoLoad,
             onChanged: (v) => state.setFlag('autoLoad', v),
           ),
+          title('Server (Test)'),
+          ListTile(
+            leading: const Icon(Icons.dns_outlined),
+            title: const Text('Server-Adresse'),
+            subtitle: Text(state.serverUrl.isEmpty ? 'Kein Server verbunden' : state.serverUrl),
+            onTap: _editServer,
+          ),
+          SwitchListTile(
+            title: const Text('Server auf diesem Handy starten'),
+            subtitle: Text(state.localServer == null
+                ? 'Für andere Geräte im selben WLAN. Ohne Passwort.'
+                : 'Läuft, solange die App offen ist.\n${state.localAddresses.join('\n')}'),
+            value: state.localServer != null,
+            onChanged: _toggleServer,
+          ),
+          if (state.serverUrl.isNotEmpty)
+            ListTile(
+              leading: const Icon(Icons.sync),
+              title: const Text('Jetzt abgleichen'),
+              onTap: _sync,
+            ),
           title('Testen'),
           SwitchListTile(
             title: const Text('Beispielautomaten anzeigen'),
@@ -121,7 +193,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
             title: Text('Datenschutz (Testversion)'),
             subtitle: Text('Kein Konto, kein Tracking. Kartenbilder, Adresssuche und '
                 'das Laden der Automaten fragen Server von OpenStreetMap und Overpass an; '
-                'dabei sehen diese deine IP-Adresse und den gesuchten Bereich.'),
+                'dabei sehen diese deine IP-Adresse und den gesuchten Bereich. Ein verbundener '
+                'Server erhält deine eingetragenen Automaten und Meldungen (unverschlüsselt bei http).'),
           ),
           ListTile(
             title: const Text('Version'),

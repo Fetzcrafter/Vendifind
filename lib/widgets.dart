@@ -24,7 +24,7 @@ String formatPrice(double price) => '${price.toStringAsFixed(2).replaceAll('.', 
 String sourceLabel(Machine m) => switch (m.source) {
       Source.demo => 'Beispieldaten',
       Source.osm => 'OpenStreetMap',
-      Source.user => 'Eigener Vorschlag (nur auf diesem Gerät)',
+      Source.user => 'Vorschlag von Nutzern (ungeprüft)',
     };
 
 String statusLine(AppState state, Machine m) {

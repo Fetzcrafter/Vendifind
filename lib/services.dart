@@ -122,3 +122,41 @@ Future<LatLng> currentPosition() async {
   );
   return LatLng(p.latitude, p.longitude);
 }
+
+/// Macht aus "192.168.0.5:8080" eine vollständige Adresse.
+String normalizeServerUrl(String input) {
+  var url = input.trim();
+  if (url.isEmpty) return '';
+  if (!url.contains('://')) url = 'http://$url';
+  return url.replaceAll(RegExp(r'/+$'), '');
+}
+
+Future<void> _post(Uri uri, Object body) async {
+  final response = await http
+      .post(uri,
+          headers: {'Content-Type': 'application/json', 'User-Agent': _userAgent},
+          body: jsonEncode(body))
+      .timeout(const Duration(seconds: 10));
+  if (response.statusCode >= 300) {
+    throw Exception('Server antwortet mit ${response.statusCode}.');
+  }
+}
+
+Future<void> uploadMachine(String server, Machine m) =>
+    _post(Uri.parse('$server/machines'), m.toJson());
+
+Future<void> uploadReport(String server, String machineId, String text) =>
+    _post(Uri.parse('$server/machines/${Uri.encodeComponent(machineId)}/reports'), {'text': text});
+
+Future<List<Machine>> loadServerMachines(String server) async {
+  final response = await http
+      .get(Uri.parse('$server/machines'), headers: {'User-Agent': _userAgent})
+      .timeout(const Duration(seconds: 10));
+  if (response.statusCode != 200) {
+    throw Exception('Server antwortet mit ${response.statusCode}.');
+  }
+  final data = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+  return [
+    for (final m in data['machines'] as List) Machine.fromJson(m as Map<String, dynamic>),
+  ];
+}
