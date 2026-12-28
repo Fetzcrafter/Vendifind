@@ -90,7 +90,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
             value: state.reduceAnimations,
             onChanged: (v) => state.setFlag('reduceAnimations', v),
           ),
+          title('Daten'),
+          SwitchListTile(
+            title: const Text('Automaten automatisch laden'),
+            subtitle: const Text('Aus OpenStreetMap, beim Verschieben der Karte'),
+            value: state.autoLoad,
+            onChanged: (v) => state.setFlag('autoLoad', v),
+          ),
           title('Testen'),
+          SwitchListTile(
+            title: const Text('Beispielautomaten anzeigen'),
+            subtitle: const Text('Erfunden, sie existieren nicht'),
+            value: state.showDemo,
+            onChanged: (v) => state.setFlag('showDemo', v),
+          ),
           ListTile(
             leading: const Icon(Icons.place_outlined),
             title: const Text('Beispielautomaten zu mir holen'),
@@ -107,7 +120,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           const ListTile(
             title: Text('Datenschutz (Testversion)'),
             subtitle: Text('Kein Konto, kein Tracking. Kartenbilder, Adresssuche und '
-                '„Echte Automaten laden“ fragen Server von OpenStreetMap und Overpass an; '
+                das Laden der Automaten fragen Server von OpenStreetMap und Overpass an; '
                 'dabei sehen diese deine IP-Adresse und den gesuchten Bereich.'),
           ),
           ListTile(

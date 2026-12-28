@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'demo_data.dart';
 import 'models.dart';
+import 'services.dart';
 
 // SHA-256 des Entwicklerpassworts. Nur eine Hürde gegen Zufall, kein echter Schutz.
 const _devHash = 'ddb491064e62e4db1ac161e6cbbbb420aec09f8e3ea8bf9d47d33a2647edcce3';
@@ -50,6 +51,12 @@ class AppState extends ChangeNotifier {
   final List<Machine> _demo = [];
   final Map<String, Machine> _osm = {};
   final List<Machine> _own = [];
+  /// Kachel -> Zeitpunkt des Ladens.
+  final Map<String, DateTime> _loadedCells = {};
+  bool autoLoad = true;
+  bool showDemo = false;
+  static const maxCached = 4000;
+  static const maxCacheAge = Duration(days: 7);
   Set<String> favorites = {};
   Map<String, int> votes = {};
   Map<String, List<Product>> addedProducts = {};
@@ -89,6 +96,8 @@ class AppState extends ChangeNotifier {
     themeMode = ThemeMode.values.byName(_prefs.getString('theme') ?? 'dark');
     materialYou = _prefs.getBool('materialYou') ?? false;
     reduceAnimations = _prefs.getBool('reduceAnimations') ?? false;
+    autoLoad = _prefs.getBool('autoLoad') ?? true;
+    showDemo = _prefs.getBool('showDemo') ?? false;
     demoPreorder = _prefs.getBool('demoPreorder') ?? false;
     demoAgeProof = _prefs.getBool('demoAgeProof') ?? false;
     devFailures = _prefs.getInt('devFailures') ?? 0;
@@ -112,6 +121,12 @@ class AppState extends ChangeNotifier {
       final machine = Machine.fromJson(m as Map<String, dynamic>);
       _osm[machine.id] = machine;
     }
+    for (final m in jsonDecode(_prefs.getString('osmCache') ?? '[]') as List) {
+      final machine = Machine.fromJson(m as Map<String, dynamic>);
+      _osm[machine.id] = machine;
+    }
+    final cells = jsonDecode(_prefs.getString('osmCells') ?? '{}') as Map<String, dynamic>;
+    cells.forEach((k, v) => _loadedCells[k] = DateTime.fromMillisecondsSinceEpoch(v as int));
   }
 
   void _resetDemo() {
@@ -120,7 +135,7 @@ class AppState extends ChangeNotifier {
       ..addAll(demoMachines(center));
   }
 
-  List<Machine> get all => [..._demo, ..._osm.values, ..._own];
+  List<Machine> get all => [if (showDemo) ..._demo, ..._osm.values, ..._own];
 
   List<Machine> get visible => applyFilter(all, filter,
       reference: userPosition ?? center, now: DateTime.now(), adult: adult);
@@ -202,12 +217,37 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  int mergeOsm(List<Machine> machines) {
+  /// Kacheln, die noch nie oder vor zu langer Zeit geladen wurden.
+  List<String> staleCells(List<String> cells, DateTime now) => cells.where((c) {
+        final loaded = _loadedCells[c];
+        return loaded == null || now.difference(loaded) > maxCacheAge;
+      }).toList();
+
+  /// Übernimmt Treffer und merkt sie auf dem Gerät. Wird der Speicher zu voll,
+  /// fliegen die am weitesten von [near] entfernten Einträge raus (nie Favoriten).
+  int storeOsm(List<Machine> machines,
+      {required List<String> cells, required LatLng near, required DateTime now}) {
     var added = 0;
     for (final m in machines) {
       if (!_osm.containsKey(m.id)) added++;
       _osm[m.id] = m;
     }
+    if (machines.length < osmLimit) {
+      for (final c in cells) {
+        _loadedCells[c] = now;
+      }
+    }
+    if (_osm.length > maxCached) {
+      const distance = Distance();
+      final removable = _osm.values.where((m) => !favorites.contains(m.id)).toList()
+        ..sort((a, b) => distance(near, b.position).compareTo(distance(near, a.position)));
+      for (final m in removable.take(_osm.length - maxCached)) {
+        _osm.remove(m.id);
+        _loadedCells.remove(osmCellOf(m.position));
+      }
+    }
+    _saveJson('osmCache', _osm.values.map((m) => m.toJson()).toList());
+    _saveJson('osmCells', _loadedCells.map((k, v) => MapEntry(k, v.millisecondsSinceEpoch)));
     notifyListeners();
     return added;
   }
@@ -218,6 +258,8 @@ class AppState extends ChangeNotifier {
   }
 
   void moveDemoData(LatLng p) {
+    showDemo = true;
+    _prefs.setBool('showDemo', true);
     center = p;
     _prefs.setDouble('lat', p.latitude);
     _prefs.setDouble('lon', p.longitude);
@@ -237,6 +279,10 @@ class AppState extends ChangeNotifier {
         materialYou = value;
       case 'reduceAnimations':
         reduceAnimations = value;
+      case 'autoLoad':
+        autoLoad = value;
+      case 'showDemo':
+        showDemo = value;
       case 'demoPreorder':
         demoPreorder = value;
       case 'demoAgeProof':
@@ -295,6 +341,9 @@ class AppState extends ChangeNotifier {
     confirmations = {};
     _own.clear();
     _osm.clear();
+    _loadedCells.clear();
+    autoLoad = true;
+    showDemo = false;
     adult = false;
     center = defaultCenter;
     themeMode = ThemeMode.dark;
