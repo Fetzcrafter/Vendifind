@@ -1,0 +1,62 @@
+name: Server bauen
+
+on:
+  push:
+    branches: [main, 'claude/**']
+    paths: ['server/**', '.github/workflows/server.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS-Rechner sind oft lange belegt, deshalb nur beim Start von Hand.
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+      - run: dart pub get
+      - name: Dateinamen festlegen
+        run: |
+          case "$RUNNER_OS" in
+            Windows) echo "FILE=vendifind-server-windows.exe" >> "$GITHUB_ENV" ;;
+            macOS) echo "FILE=vendifind-server-macos" >> "$GITHUB_ENV" ;;
+            *) echo "FILE=vendifind-server-linux" >> "$GITHUB_ENV" ;;
+          esac
+      - run: dart compile exe bin/server.dart -o ${{ env.FILE }}
+      - name: Kurz starten und abfragen
+        run: |
+          ./${{ env.FILE }} --host 127.0.0.1 --port 8099 &
+          pid=$!
+          curl -sf --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8099/health
+          kill $pid
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.FILE }}
+          path: server/${{ env.FILE }}
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "server-test-${{ github.run_number }}" dist/* \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "Server-Testversion ${{ github.run_number }}" \
+            --notes "Test-Server ohne Anmeldung, nur im eigenen Netz betreiben. Unter Linux/macOS vorher: chmod +x"
