@@ -18,13 +18,13 @@ Vendifind zeigt Verkaufsautomaten, Geldautomaten, Automatenkioske und 24/7-Läde
 | Karte und Suche | OpenStreetMap, eigener Standort, Ortssuche, Filter (geöffnet, verifiziert, Zahlungsart, Umkreis) |
 | Daten | Automaten und 24/7-Läden automatisch aus OpenStreetMap, auf dem Gerät gespeichert |
 | Automaten | Details, Route, Preise und Abstimmung, Leer/Defekt melden, Favoriten, selbst eintragen |
-| Eigener Server | eingetragene Automaten und Meldungen teilen; wahlweise Konto mit E-Mail und Passwort |
+| Eigener Server | Automaten, Meldungen, Preise, Abstimmungen, Bestätigungen, Favoriten und Fotos teilen; Konto mit E-Mail und Passwort |
 | Darstellung | Hell/Dunkel, Material You, reduzierte Animationen |
 
-**Nur lokal auf dem Gerät:** Preise, Abstimmungen und Favoriten werden noch nicht geteilt.
+**Ohne Server** bleibt alles auf dem Gerät. Teilen von Preisen und Fotos geht bisher mit der eingebauten Datenbank (SQLite), noch nicht mit PostgreSQL.
 
 ### Geplant
-Preise, Abstimmungen, Favoriten und Fotos über den Server · Betreiberkonten und Moderation · [Website und Web-App](docs/website-plan.md)
+Foto-Freigabe und Moderation · Betreiberkonten · [Website und Web-App](docs/website-plan.md)
 
 ### Aufbau
 | Ordner | Inhalt |
@@ -68,13 +68,13 @@ Vendifind shows vending machines, ATMs, automated kiosks and 24/7 shops on a map
 | Map and search | OpenStreetMap, own location, place search, filters (open, verified, payment, radius) |
 | Data | machines and 24/7 shops loaded automatically from OpenStreetMap, cached on the device |
 | Machines | details, route, prices and voting, report empty/broken, favourites, add your own |
-| Own server | share added machines and reports; optional e-mail and password accounts |
+| Own server | share machines, reports, prices, votes, confirmations, favourites and photos; e-mail and password accounts |
 | Appearance | light/dark, Material You, reduced motion |
 
-**Device-only for now:** prices, votes and favourites are not shared yet.
+**Without a server** everything stays on the device. Sharing prices and photos works with the built-in database (SQLite), not yet with PostgreSQL.
 
 ### Planned
-Prices, votes, favourites and photos via the server · operator accounts and moderation · [website and web app](docs/website-plan.md)
+Photo approval and moderation · operator accounts · [website and web app](docs/website-plan.md)
 
 ### Layout
 `lib/`, `test/` app (Flutter) · `server/` Dart server, SQLite or PostgreSQL · `server_app/` the server as an Android app · `db/` PostgreSQL schema with PostGIS · `ci/`, `.github/` builds and tests
