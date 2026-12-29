@@ -2,7 +2,7 @@ name: Test-APK bauen
 
 on:
   push:
-    branches: [main, 'claude/**']
+    branches: [main, 'claude/**', 'codex/**', 'opencode/**']
   workflow_dispatch:
 
 permissions:

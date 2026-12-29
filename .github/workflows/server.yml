@@ -2,7 +2,7 @@ name: Server bauen
 
 on:
   push:
-    branches: [main, 'claude/**']
+    branches: [main, 'claude/**', 'codex/**', 'opencode/**']
     paths: ['server/**', '.github/workflows/server.yml']
   workflow_dispatch:
 
