@@ -3,6 +3,8 @@ name: Test-APK bauen
 on:
   push:
     branches: [main, 'claude/**', 'codex/**', 'opencode/**']
+    # Reine Datenbank-Änderungen brauchen keine neue APK.
+    paths-ignore: ['db/**', '.github/workflows/db-test.yml']
   workflow_dispatch:
 
 permissions:
