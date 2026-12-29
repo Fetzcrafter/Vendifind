@@ -1,0 +1,73 @@
+// Läuft nur mit einer eingerichteten Datenbank (siehe .github/workflows/db-test.yml).
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:test/test.dart';
+import 'package:vendifind_server/postgres_store.dart';
+import 'package:vendifind_server/security.dart';
+import 'package:vendifind_server/vendifind_server.dart';
+
+void main() {
+  final url = Platform.environment['VENDIFIND_TEST_DB'];
+
+  test('PBKDF2 stimmt mit dem bekannten Testwert überein', () {
+    final hex = pbkdf2('password', utf8.encode('salt'), 2)
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
+    expect(hex, 'ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43');
+  });
+
+  test('Konto anlegen, eintragen, melden, abmelden', () async {
+    final server = VendifindServer.withStore(
+        await PostgresStore.open(url!, password: Platform.environment['PGPASSWORD']));
+    await server.start(address: InternetAddress.loopbackIPv4, port: 0);
+    final client = HttpClient();
+    Future<(int, Map<String, dynamic>)> call(String path, [Object? body, String? token]) async {
+      final uri = Uri.parse('http://127.0.0.1:${server.port}$path');
+      final request = await client.openUrl(body == null ? 'GET' : 'POST', uri);
+      if (token != null) request.headers.set('authorization', 'Bearer $token');
+      if (body != null) {
+        request.headers.contentType = ContentType.json;
+        request.write(jsonEncode(body));
+      }
+      final response = await request.close();
+      final text = await response.transform(utf8.decoder).join();
+      return (response.statusCode, jsonDecode(text) as Map<String, dynamic>);
+    }
+
+    final machine = {
+      'id': 'own-1', 'name': 'Eierautomat', 'category': 'food', 'lat': 50.0, 'lon': 8.0,
+      'description': 'Am Hof', 'hours': '24/7',
+    };
+    final login = {'email': 'Test@example.org', 'password': 'ein-langes-passwort'};
+
+    expect((await call('/health')).$2['accounts'], true);
+    expect((await call('/machines', machine)).$1, 401);
+    final (status, account) = await call('/auth/register', login);
+    expect(status, 201);
+    expect((await call('/auth/register', login)).$1, 409);
+    final wrong = {...login, 'password': 'falsches-passwort'};
+    expect((await call('/auth/login', wrong)).$1, 401);
+    final token = (await call('/auth/login', login)).$2['token'] as String;
+
+    expect((await call('/machines', machine, token)).$1, 201);
+    expect((await call('/machines', machine, token)).$1, 200);
+    final list = (await call('/machines?south=49&west=7&north=51&east=9')).$2['machines'] as List;
+    expect(list, hasLength(1));
+    expect(list.first['id'], 'own-1');
+    expect(list.first['description'], 'Am Hof');
+    expect(list.first['hours'], '24/7');
+    expect(list.first['lat'], closeTo(50, 0.0001));
+    final report = {'text': 'Defekt'};
+    expect((await call('/machines/own-1/reports', report, token)).$1, 201);
+    expect((await call('/machines/own-1/reports', report, token)).$1, 201);
+    expect((await call('/machines/gibtsnicht/reports', report, token)).$1, 404);
+
+    expect((await call('/auth/logout', {}, token)).$1, 200);
+    expect((await call('/machines', machine, token)).$1, 401);
+    expect((await call('/machines', machine, account['token'] as String)).$1, 200);
+
+    client.close(force: true);
+    await server.stop();
+  }, skip: url == null ? 'keine Testdatenbank' : null);
+}

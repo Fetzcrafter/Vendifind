@@ -75,8 +75,36 @@ void main() {
     expect(state.devLockRemaining, greaterThan(Duration.zero));
   });
 
-  testWidgets('App startet und die vier Reiter sind erreichbar', (tester) async {
+  test('24/7-Läden und Automatenkioske aus OpenStreetMap', () {
+    final list = parseOsm({
+      'elements': [
+        {'type': 'way', 'id': 7, 'center': {'lat': 50.0, 'lon': 8.0}, 'tags': {'shop': 'convenience', 'opening_hours': '24/7', 'name': 'Nachtmarkt'}},
+        {'type': 'node', 'id': 8, 'lat': 50.0, 'lon': 8.0, 'tags': {'shop': 'kiosk', 'opening_hours': '24/7'}},
+        {'type': 'node', 'id': 9, 'lat': 50.0, 'lon': 8.0, 'tags': {'shop': 'vending_machine'}},
+        {'type': 'node', 'id': 10, 'lat': 50.0, 'lon': 8.0, 'tags': {'shop': 'kiosk', 'opening_hours': '08:00-18:00'}},
+      ]
+    });
+    expect(list.map((m) => m.category), [Category.shop, Category.kiosk, Category.kiosk]);
+    expect(list.first.id, 'osm-way-7');
+    expect(list.first.name, 'Nachtmarkt');
+  });
+
+  test('Geladene Gebiete werden gemerkt und veralten', () async {
     SharedPreferences.setMockInitialValues({});
+    final state = AppState();
+    await state.load();
+    final now = DateTime(2026, 1, 1);
+    final cells = osmCells(50.01, 8.01, 50.09, 8.09);
+    expect(state.staleCells(cells, now), cells);
+    state.storeOsm([], cells: cells, near: defaultCenter, now: now);
+    expect(state.staleCells(cells, now), isEmpty);
+    expect(state.staleCells(cells, now.add(const Duration(days: 8))), cells);
+    final (south, west, north, east) = osmBounds(cells);
+    expect(south <= 50.01 && west <= 8.01 && north >= 50.09 && east >= 8.09, true);
+  });
+
+  testWidgets('App startet und die vier Reiter sind erreichbar', (tester) async {
+    SharedPreferences.setMockInitialValues({'autoLoad': false});
     final state = AppState();
     await state.load();
     await tester.pumpWidget(AppScope(state: state, child: const VendifindApp()));
