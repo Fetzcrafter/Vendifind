@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
@@ -10,11 +11,39 @@ import 'models.dart';
 // Vor einer Veröffentlichung braucht es einen eigenen Anbieter.
 const _userAgent = 'Vendifind-Test/0.1 (de.fetzcrafter.vendifind)';
 
+/// Höchstzahl an Treffern je Anfrage. Wird sie erreicht, ist der Bereich unvollständig.
+const osmLimit = 2000;
+
+/// Kantenlänge einer Kachel im Zwischenspeicher, in Grad.
+const osmCell = 0.05;
+
+/// Alle Kacheln, die den Ausschnitt berühren, als "y:x".
+List<String> osmCells(double south, double west, double north, double east) => [
+      for (var y = (south / osmCell).floor(); y <= (north / osmCell).floor(); y++)
+        for (var x = (west / osmCell).floor(); x <= (east / osmCell).floor(); x++) '$y:$x',
+    ];
+
+String osmCellOf(LatLng p) =>
+    '${(p.latitude / osmCell).floor()}:${(p.longitude / osmCell).floor()}';
+
+/// Kleinstes Rechteck (Süd, West, Nord, Ost) um die angegebenen Kacheln.
+(double, double, double, double) osmBounds(List<String> cells) {
+  final ys = [for (final c in cells) int.parse(c.split(':')[0])];
+  final xs = [for (final c in cells) int.parse(c.split(':')[1])];
+  return (
+    ys.reduce(min) * osmCell,
+    xs.reduce(min) * osmCell,
+    (ys.reduce(max) + 1) * osmCell,
+    (xs.reduce(max) + 1) * osmCell,
+  );
+}
+
 Future<List<Machine>> loadOsmMachines(double south, double west, double north, double east) async {
   final box = '($south,$west,$north,$east)';
-  final query = '[out:json][timeout:20];'
-      '(node["amenity"="vending_machine"]$box;node["amenity"="atm"]$box;);'
-      'out body 400;';
+  final query = '[out:json][timeout:25];'
+      '(node["amenity"="vending_machine"]$box;node["amenity"="atm"]$box;'
+      'nwr["shop"="vending_machine"]$box;nwr["shop"]["opening_hours"="24/7"]$box;);'
+      'out center $osmLimit;';
   final res = await http.post(
     Uri.parse('https://overpass-api.de/api/interpreter'),
     headers: {'User-Agent': _userAgent},
@@ -33,16 +62,22 @@ List<Machine> parseOsm(Map<String, dynamic> data) {
     final el = e as Map<String, dynamic>;
     final tags = (el['tags'] as Map<String, dynamic>?) ?? {};
     final category = categoryFromOsm(tags);
-    if (category == null || el['lat'] == null || el['lon'] == null) continue;
+    // Flächen (Gebäude) haben ihre Koordinate unter "center".
+    final at = (el['center'] as Map<String, dynamic>?) ?? el;
+    if (category == null || at['lat'] == null || at['lon'] == null) continue;
+    final type = el['type'] as String? ?? 'node';
+    final isShop = tags['shop'] != null;
     final operatorName = tags['operator'] ?? tags['brand'];
     result.add(Machine(
-      id: 'osm-${el['id']}',
+      id: type == 'node' ? 'osm-${el['id']}' : 'osm-$type-${el['id']}',
       name: (tags['name'] as String?) ??
-          (operatorName != null
-              ? '${category.label}-Automat ($operatorName)'
-              : '${category.label}-Automat'),
+          (isShop
+              ? (operatorName as String? ?? category.label)
+              : operatorName != null
+                  ? '${category.label}-Automat ($operatorName)'
+                  : '${category.label}-Automat'),
       category: category,
-      position: LatLng((el['lat'] as num).toDouble(), (el['lon'] as num).toDouble()),
+      position: LatLng((at['lat'] as num).toDouble(), (at['lon'] as num).toDouble()),
       source: Source.osm,
       openingHours: tags['opening_hours'] as String?,
       payments: [
@@ -86,4 +121,165 @@ Future<LatLng> currentPosition() async {
         const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 20)),
   );
   return LatLng(p.latitude, p.longitude);
+}
+
+/// Macht aus "192.168.0.5:8080" eine vollständige Adresse.
+String normalizeServerUrl(String input) {
+  var url = input.trim();
+  if (url.isEmpty) return '';
+  if (!url.contains('://')) url = 'http://$url';
+  return url.replaceAll(RegExp(r'/+$'), '');
+}
+
+/// Antwort des Servers mit Fehlerstatus.
+class ServerError implements Exception {
+  ServerError(this.status, this.message);
+
+  final int status;
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// Passwörter gehen nur über HTTPS oder im eigenen Netz raus.
+bool isSafeForPassword(String server) {
+  final uri = Uri.tryParse(server);
+  if (uri == null) return false;
+  if (uri.scheme == 'https') return true;
+  return RegExp(r'^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|'
+          r'172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$')
+      .hasMatch(uri.host);
+}
+
+Future<Map<String, dynamic>> _post(Uri uri, Object body, [String token = '']) async {
+  final response = await http
+      .post(uri,
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': _userAgent,
+            if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+          },
+          body: jsonEncode(body))
+      .timeout(const Duration(seconds: 20));
+  Map<String, dynamic> data = {};
+  try {
+    data = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+  } catch (_) {}
+  if (response.statusCode >= 300) {
+    throw ServerError(response.statusCode,
+        data['error'] as String? ?? 'Server antwortet mit ${response.statusCode}.');
+  }
+  return data;
+}
+
+/// Was der Server kann.
+class ServerInfo {
+  const ServerInfo({this.accounts = false, this.details = false});
+
+  final bool accounts;
+
+  /// Preise, Stimmen, Favoriten und Fotos.
+  final bool details;
+}
+
+Future<ServerInfo> serverInfo(String server) async {
+  final response = await http
+      .get(Uri.parse('$server/health'), headers: {'User-Agent': _userAgent})
+      .timeout(const Duration(seconds: 10));
+  if (response.statusCode != 200) {
+    throw ServerError(response.statusCode, 'Server antwortet mit ${response.statusCode}.');
+  }
+  final data = jsonDecode(response.body) as Map<String, dynamic>;
+  return ServerInfo(accounts: data['accounts'] == true, details: data['details'] == true);
+}
+
+/// Meldet an oder registriert und liefert das Token.
+Future<String> authenticate(String server, String email, String password,
+    {required bool register}) async {
+  final data = await _post(Uri.parse('$server/auth/${register ? 'register' : 'login'}'),
+      {'email': email, 'password': password});
+  return data['token'] as String;
+}
+
+Future<void> endServerSession(String server, String token) =>
+    _post(Uri.parse('$server/auth/logout'), <String, dynamic>{}, token);
+
+Future<void> uploadMachine(String server, Machine m, [String token = '']) =>
+    _post(Uri.parse('$server/machines'), m.toJson(), token);
+
+Future<void> uploadReport(String server, String machineId, String text, [String token = '']) =>
+    _post(Uri.parse('$server/machines/${Uri.encodeComponent(machineId)}/reports'), {'text': text},
+        token);
+
+Future<List<Machine>> loadServerMachines(String server) async {
+  final response = await http
+      .get(Uri.parse('$server/machines'), headers: {'User-Agent': _userAgent})
+      .timeout(const Duration(seconds: 10));
+  if (response.statusCode != 200) {
+    throw Exception('Server antwortet mit ${response.statusCode}.');
+  }
+  final data = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+  return [
+    for (final m in data['machines'] as List) Machine.fromJson(m as Map<String, dynamic>),
+  ];
+}
+
+/// Zugang zu Preisen, Stimmen, Favoriten und Fotos eines Servers.
+class DetailApi {
+  DetailApi(this.server, {this.token = '', this.device = ''});
+
+  final String server;
+  final String token;
+  final String device;
+
+  Map<String, String> get headers => {
+        'User-Agent': _userAgent,
+        if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+        if (device.isNotEmpty) 'X-Device': device,
+      };
+
+  String photoUrl(int id) => '$server/photos/$id';
+
+  Future<Map<String, dynamic>> _send(String method, String path,
+      {Object? json, List<int>? jpeg}) async {
+    final request = http.Request(method, Uri.parse('$server/$path'))..headers.addAll(headers);
+    if (json != null) {
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode(json);
+    }
+    if (jpeg != null) {
+      request.headers['Content-Type'] = 'image/jpeg';
+      request.bodyBytes = jpeg;
+    }
+    final response = await http.Response.fromStream(
+        await request.send().timeout(const Duration(seconds: 30)));
+    Map<String, dynamic> data = {};
+    try {
+      data = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    } catch (_) {}
+    if (response.statusCode >= 300) {
+      throw ServerError(response.statusCode,
+          data['error'] as String? ?? 'Server antwortet mit ${response.statusCode}.');
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> details(String machine) =>
+      _send('GET', 'machines/$machine/details');
+  Future<void> addProduct(String machine, String name, double price) =>
+      _send('POST', 'machines/$machine/products', json: {'name': name, 'price': price});
+  Future<void> vote(int product, int value) =>
+      _send('POST', 'products/$product/vote', json: {'value': value});
+  Future<void> confirm(String machine) =>
+      _send('POST', 'machines/$machine/confirm', json: <String, dynamic>{});
+  Future<List<String>> favorites() async =>
+      ((await _send('GET', 'favorites'))['favorites'] as List).cast<String>();
+  Future<void> setFavorite(String machine, bool on) =>
+      _send('POST', 'favorites', json: {'id': machine, 'on': on});
+  Future<void> addPhoto(String machine, List<int> jpeg) =>
+      _send('POST', 'machines/$machine/photos', jpeg: jpeg);
+  Future<void> reportPhoto(int id) =>
+      _send('POST', 'photos/$id/reports', json: <String, dynamic>{});
+  Future<void> deletePhoto(int id) => _send('DELETE', 'photos/$id');
 }
