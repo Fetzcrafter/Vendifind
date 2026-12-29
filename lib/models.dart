@@ -6,6 +6,7 @@ enum Category {
   drinks('Getränke', Icons.local_drink_outlined, Color(0xFF6CC4F5)),
   food('Lebensmittel', Icons.egg_outlined, Color(0xFFF2E38B)),
   kiosk('Kiosk', Icons.storefront_outlined, Color(0xFFC4A7F2)),
+  shop('Laden 24/7', Icons.local_convenience_store_outlined, Color(0xFF8FE3D9)),
   tobacco('Tabak 18+', Icons.smoking_rooms_outlined, Color(0xFFD9A98B), adult: true),
   vape('Vape 18+', Icons.air, Color(0xFFF29BC1), adult: true),
   atm('Geld', Icons.euro, Color(0xFF7FD99A)),
@@ -116,6 +117,13 @@ bool? evaluateOpeningHours(String? hours, DateTime now) {
 /// Ordnet OpenStreetMap-Tags einer Kategorie zu. null = kein Automat für uns.
 Category? categoryFromOsm(Map<String, dynamic> tags) {
   if (tags['amenity'] == 'atm') return Category.atm;
+  final shop = tags['shop'];
+  if (shop != null) {
+    // Automatenkioske immer, andere Läden nur, wenn sie rund um die Uhr offen sind.
+    if (shop == 'vending_machine') return Category.kiosk;
+    if ((tags['opening_hours'] as String?)?.trim() != '24/7') return null;
+    return shop == 'kiosk' ? Category.kiosk : Category.shop;
+  }
   if (tags['amenity'] != 'vending_machine') return null;
   final kinds = (tags['vending'] as String? ?? '').split(';').map((s) => s.trim()).toSet();
   bool any(List<String> values) => values.any(kinds.contains);
