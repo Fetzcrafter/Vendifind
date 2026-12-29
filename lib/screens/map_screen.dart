@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../design.dart';
 import '../models.dart';
 import '../services.dart';
 import '../state.dart';
@@ -40,11 +42,16 @@ class MapScreen extends StatefulWidget {
   State<MapScreen> createState() => _MapScreenState();
 }
 
-class _MapScreenState extends State<MapScreen> {
+class _MapScreenState extends State<MapScreen> with SingleTickerProviderStateMixin {
+  late final _glow =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 2200));
   final _map = MapController();
   double _zoom = 14;
   String? _selectedId;
   bool _loading = false;
+  Timer? _debounce;
+  DateTime _blockedUntil = DateTime(0);
+  bool _tooFar = false;
 
   @override
   void initState() {
@@ -54,8 +61,10 @@ class _MapScreenState extends State<MapScreen> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
     mapTarget.removeListener(_onTarget);
     _map.dispose();
+    _glow.dispose();
     super.dispose();
   }
 
@@ -68,6 +77,14 @@ class _MapScreenState extends State<MapScreen> {
   void _moveTo(LatLng target, double zoom) {
     _map.move(target, zoom);
     setState(() => _zoom = zoom);
+    _scheduleLoad();
+  }
+
+  /// Lädt erst, wenn die Karte kurz stillsteht.
+  void _scheduleLoad() {
+    _debounce?.cancel();
+    if (!AppScope.of(context).autoLoad) return;
+    _debounce = Timer(const Duration(milliseconds: 1200), () => _loadOsm());
   }
 
   Future<void> _locate() async {
@@ -83,31 +100,57 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
-  Future<void> _loadOsm() async {
+  /// [force] lädt den Ausschnitt neu, auch wenn er schon gespeichert ist.
+  Future<void> _loadOsm({bool force = false}) async {
+    if (!mounted || _loading) return;
     final state = AppScope.of(context);
-    if (_map.camera.zoom < 12) {
-      showMessage(context, 'Bitte näher heranzoomen.');
-      return;
-    }
+    final now = DateTime.now();
+    if (!force && now.isBefore(_blockedUntil)) return;
+    final camera = _map.camera;
+    final view = camera.visibleBounds;
+    final visible = osmCells(view.south, view.west, view.north, view.east);
+    final tooFar = camera.zoom < 12 || visible.length > 40;
+    if (tooFar != _tooFar) setState(() => _tooFar = tooFar);
+    if (tooFar) return;
+    final cells = force ? visible : state.staleCells(visible, now);
+    if (cells.isEmpty) return;
+
     setState(() => _loading = true);
+    var ok = false;
     try {
-      final b = _map.camera.visibleBounds;
-      final list = await loadOsmMachines(b.south, b.west, b.north, b.east);
-      final added = state.mergeOsm(list);
-      if (mounted) {
-        showMessage(context, '${list.length} Automaten aus OpenStreetMap, davon $added neu.');
-      }
+      final (south, west, north, east) = osmBounds(cells);
+      final list = await loadOsmMachines(south, west, north, east);
+      // Auch die Kacheln dazwischen sind jetzt geladen.
+      state.storeOsm(list,
+          cells: osmCells(south + osmCell / 2, west + osmCell / 2, north - osmCell / 2,
+              east - osmCell / 2),
+          near: camera.center,
+          now: now);
+      ok = true;
+      if (force && mounted) showMessage(context, '${list.length} Orte aus OpenStreetMap geladen.');
     } catch (e) {
       state.logError(errorText(e));
+      // Den öffentlichen Server nach Fehlern eine Minute in Ruhe lassen.
+      _blockedUntil = DateTime.now().add(const Duration(minutes: 1));
       if (mounted) showMessage(context, errorText(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+    // Wurde während des Ladens weitergeschoben, den neuen Ausschnitt nachholen.
+    if (ok && !force && mounted) _scheduleLoad();
   }
 
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
+    final still = MediaQuery.of(context).disableAnimations;
+    if (still) {
+      _glow
+        ..stop()
+        ..value = 0.5;
+    } else if (!_glow.isAnimating) {
+      _glow.repeat(reverse: true);
+    }
     final machines = state.visible;
     final selected = machines.where((m) => m.id == _selectedId).firstOrNull;
     final clusters = clusterMachines(machines, _zoom);
@@ -124,7 +167,9 @@ class _MapScreenState extends State<MapScreen> {
             interactionOptions: const InteractionOptions(
                 flags: InteractiveFlag.all & ~InteractiveFlag.rotate),
             onTap: (_, __) => setState(() => _selectedId = null),
+            onMapReady: _scheduleLoad,
             onPositionChanged: (camera, _) {
+              _scheduleLoad();
               if ((camera.zoom - _zoom).abs() >= 0.5) setState(() => _zoom = camera.zoom);
             },
           ),
@@ -151,7 +196,7 @@ class _MapScreenState extends State<MapScreen> {
                       ),
                     ),
                   ),
-                for (final c in clusters) _marker(c),
+                for (final c in clusters) _marker(c, state),
               ],
             ),
             const SimpleAttributionWidget(source: Text('OpenStreetMap-Mitwirkende')),
@@ -168,14 +213,18 @@ class _MapScreenState extends State<MapScreen> {
                 child: Row(
                   children: [
                     FilledButton.tonalIcon(
-                      onPressed: _loading ? null : _loadOsm,
+                      onPressed: _loading ? null : () => _loadOsm(force: true),
                       icon: _loading
                           ? const SizedBox(
                               width: 16,
                               height: 16,
                               child: CircularProgressIndicator(strokeWidth: 2))
                           : const Icon(Icons.download_outlined),
-                      label: const Text('Echte Automaten laden'),
+                      label: Text(_loading
+                          ? 'Lädt …'
+                          : _tooFar
+                              ? 'Näher heranzoomen'
+                              : 'Neu laden'),
                     ),
                   ],
                 ),
@@ -230,7 +279,7 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
-  Marker _marker(Cluster c) {
+  Marker _marker(Cluster c, AppState state) {
     if (c.machines.length > 1) {
       return Marker(
         point: c.center,
@@ -238,36 +287,33 @@ class _MapScreenState extends State<MapScreen> {
         height: 48,
         child: GestureDetector(
           onTap: () => _moveTo(c.center, min(_zoom + 2, 19)),
-          child: CircleAvatar(
-            backgroundColor: Colors.white,
-            foregroundColor: Colors.black,
-            child: Text('${c.machines.length}',
-                style: const TextStyle(fontWeight: FontWeight.bold)),
-          ),
+          child: ClusterRing(machines: c.machines),
         ),
       );
     }
     final m = c.machines.single;
     final selected = m.id == _selectedId;
+    final open = state.reports.containsKey(m.id) ? null : m.isOpen(DateTime.now());
     return Marker(
       point: m.position,
-      width: 48,
-      height: 48,
+      width: 56,
+      height: 64,
       child: Semantics(
         button: true,
         label: m.name,
         child: GestureDetector(
           onTap: () => setState(() => _selectedId = m.id),
           child: Center(
-            child: Container(
-              width: selected ? 46 : 36,
-              height: selected ? 46 : 36,
-              decoration: BoxDecoration(
-                color: m.category.color,
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: selected ? 3 : 1),
+            child: AnimatedScale(
+              scale: selected ? 1.25 : 1,
+              duration: MediaQuery.of(context).disableAnimations
+                  ? Duration.zero
+                  : const Duration(milliseconds: 320),
+              curve: Curves.easeOutBack,
+              child: RepaintBoundary(
+                child: MachinePin(
+                    category: m.category, open: open, selected: selected, glow: _glow),
               ),
-              child: Icon(m.category.icon, color: Colors.black, size: 20),
             ),
           ),
         ),
