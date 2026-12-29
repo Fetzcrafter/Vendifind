@@ -1,0 +1,42 @@
+name: Datenbank testen
+
+on:
+  push:
+    paths: ['db/**', '.github/workflows/db-test.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  db:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_PASSWORD: nur-fuer-den-testlauf
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: nur-fuer-den-testlauf
+    steps:
+      - uses: actions/checkout@v4
+      - name: Schema testen
+        run: |
+          set -o pipefail
+          db/test.sh 2>&1 | tee "$RUNNER_TEMP/db.log"
+      - name: Protokoll im Zweig ci-logs-db ablegen
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs" && cd "$RUNNER_TEMP/logs"
+          git init -q -b ci-logs-db
+          tail -n 200 "$RUNNER_TEMP/db.log" > db.log || echo "kein Protokoll" > db.log
+          printf 'run=%s\ncommit=%s\nresult=%s\n' "${{ github.run_number }}" "$GITHUB_SHA" "${{ job.status }}" > status.txt
+          git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "DB-Test ${{ github.run_number }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" ci-logs-db
