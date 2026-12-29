@@ -26,9 +26,7 @@ Future<void> main(List<String> args) async {
   print(database.isEmpty && !args.contains('--accounts')
       ? 'Ohne Anmeldung – nur im eigenen Netz betreiben. Beenden mit Strg+C.'
       : 'Mit Konten. Ins Internet nur hinter HTTPS. Beenden mit Strg+C.');
-  for (final interface in await NetworkInterface.list(type: InternetAddressType.IPv4)) {
-    for (final a in interface.addresses) {
-      print('Adresse für die App: http://${a.address}:${server.port}');
-    }
+  for (final url in await lanAddresses(server.port)) {
+    print('Adresse für die App: $url');
   }
 }

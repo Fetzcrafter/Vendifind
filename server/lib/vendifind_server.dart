@@ -11,6 +11,7 @@ import 'dart:isolate';
 import 'security.dart';
 import 'store.dart';
 
+export 'network.dart';
 export 'store.dart';
 
 const serverVersion = '0.3.0';
@@ -21,6 +22,9 @@ const categories = {
 };
 
 const _maxBody = 16 * 1024;
+
+// Außerhalb der Klasse, damit nichts Unnötiges ins Isolate wandert.
+Future<String> _newDummyHash() => Isolate.run(() => hashPassword(newToken()));
 
 class VendifindServer {
   VendifindServer(File dataFile) : store = SqliteStore(dataFile);
@@ -34,12 +38,13 @@ class VendifindServer {
   final _registrations = RateLimit(10, const Duration(hours: 1));
   final _writes = RateLimit(120, const Duration(hours: 1));
   // Gleiche Rechenzeit, auch wenn es die Adresse nicht gibt.
-  late final String _dummyHash = hashPassword(newToken());
+  late final Future<String> _dummyHash = _newDummyHash();
 
   int get port => _http!.port;
 
   Future<void> start({Object? address, int port = 8080}) async {
     final http = await HttpServer.bind(address ?? InternetAddress.anyIPv4, port);
+    if (store is AccountStore) await _dummyHash; // vorab, damit später nichts hängt
     http.listen(_handle);
     _http = http;
   }
@@ -135,11 +140,12 @@ class VendifindServer {
       if (id == null) throw Rejected(409, 'Diese Adresse ist schon registriert.');
       user = id;
     } else {
-      if (!_loginsByEmail.allow(email) || !_loginsByAddress.allow(address)) {
+      // Erst die Adresse: Wer schon gesperrt ist, darf fremde Konten nicht weiter blockieren.
+      if (!_loginsByAddress.allow(address) || !_loginsByEmail.allow(email)) {
         throw Rejected(429, 'Zu viele Versuche, bitte kurz warten.');
       }
       final found = await accounts.credentials(email);
-      final stored = found?.$2 ?? _dummyHash;
+      final stored = found?.$2 ?? await _dummyHash;
       final ok = await Isolate.run(() => verifyPassword(password, stored));
       if (found == null || !ok) throw Rejected(401, 'E-Mail oder Passwort falsch.');
       user = found.$1;

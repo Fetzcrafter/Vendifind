@@ -82,6 +82,14 @@ void main() {
     expect(isSafeForPassword('http://192.168.0.5.beispiel.de'), false);
   });
 
+  test('Nur WLAN-Adressen werden zum Eintragen angeboten', () {
+    expect(isLanAddress('wlan0', '192.168.178.20'), true);
+    expect(isLanAddress('swlan0', '10.42.0.1'), true);
+    expect(isLanAddress('rmnet_data2', '10.120.4.7'), false);
+    expect(isLanAddress('tun0', '10.8.0.2'), false);
+    expect(isLanAddress('wlan0', '100.70.1.2'), false);
+  });
+
   test('Adresse wird vervollständigt', () {
     expect(normalizeServerUrl(' 192.168.0.5:8080/ '), 'http://192.168.0.5:8080');
     expect(normalizeServerUrl(''), '');

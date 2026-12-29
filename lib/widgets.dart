@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -13,7 +15,16 @@ void showMessage(BuildContext context, String text) {
     ..showSnackBar(SnackBar(content: Text(text)));
 }
 
-String errorText(Object e) => e.toString().replaceFirst('Exception: ', '');
+String errorText(Object e) {
+  final text = e.toString();
+  if (e is TimeoutException) {
+    return 'Keine Antwort (Zeitüberschreitung). Server an, gleiches WLAN, Adresse richtig?';
+  }
+  if (text.contains('SocketException') || text.contains('Connection refused')) {
+    return 'Nicht erreichbar. Internet oder WLAN und die Server-Adresse prüfen.';
+  }
+  return text.replaceFirst('Exception: ', '');
+}
 
 String formatDistance(double meters) => meters < 1000
     ? '${meters.round()} m'

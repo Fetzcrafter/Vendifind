@@ -4,6 +4,8 @@ import re
 import shutil
 import sys
 
+import background_service
+
 manifest = pathlib.Path("android/app/src/main/AndroidManifest.xml")
 text = manifest.read_text()
 
@@ -19,7 +21,7 @@ text, count = re.subn(r'android:label="[^"]*"', 'android:label="Vendifind"', tex
 if count != 1:
     sys.exit("android:label nicht gefunden")
 
-manifest.write_text(text)
+manifest.write_text(background_service.add(text))
 
 # App-Icon (siehe design/make_icon.py) über das Flutter-Standardicon kopieren.
 shutil.copytree("ci/icon/res", "android/app/src/main/res", dirs_exist_ok=True)

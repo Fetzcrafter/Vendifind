@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_background/flutter_background.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:vendifind_server/vendifind_server.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -24,6 +25,28 @@ class _ServerPageState extends State<ServerPage> {
   bool _accounts = false;
   bool _busy = false;
   String? _error;
+  bool _background = false;
+
+  /// Vordergrunddienst mit Benachrichtigung, sonst hält Android die App an.
+  Future<bool> _keepAlive(bool on) async {
+    try {
+      if (!on) {
+        if (FlutterBackground.isBackgroundExecutionEnabled) {
+          await FlutterBackground.disableBackgroundExecution();
+        }
+        return false;
+      }
+      const config = FlutterBackgroundAndroidConfig(
+        notificationTitle: 'Vendifind Server läuft',
+        notificationText: 'Zum Beenden die Server-App öffnen.',
+        enableWifiLock: true,
+      );
+      if (!await FlutterBackground.initialize(androidConfig: config)) return false;
+      return await FlutterBackground.enableBackgroundExecution();
+    } catch (_) {
+      return false;
+    }
+  }
 
   @override
   void dispose() {
@@ -44,18 +67,16 @@ class _ServerPageState extends State<ServerPage> {
             _accounts ? SqliteAccountStore(file) : SqliteStore(file));
         await server.start();
         _server = server;
-        final interfaces = await NetworkInterface.list(type: InternetAddressType.IPv4);
-        _addresses = [
-          for (final i in interfaces)
-            for (final a in i.addresses) 'http://${a.address}:${server.port}',
-        ];
+        _background = await _keepAlive(true);
+        _addresses = await lanAddresses(server.port);
       } else {
         await _server?.stop();
         _server = null;
         _addresses = [];
+        await _keepAlive(false);
       }
-      // Bildschirm anlassen, sonst legt Android den Server schlafen.
-      await WakelockPlus.toggle(enable: _server != null);
+      // Ohne Hintergrunddienst muss der Bildschirm an bleiben.
+      await WakelockPlus.toggle(enable: _server != null && !_background);
     } catch (e) {
       _error = '$e';
     }
@@ -71,7 +92,9 @@ class _ServerPageState extends State<ServerPage> {
         children: [
           SwitchListTile(
             title: const Text('Server läuft'),
-            subtitle: const Text('Diese App offen lassen; der Bildschirm bleibt an.'),
+            subtitle: Text(_server != null && !_background
+                ? 'Im Hintergrund nicht erlaubt: diese App offen lassen.'
+                : 'Läuft mit Benachrichtigung auch im Hintergrund.'),
             value: _server != null,
             onChanged: _busy ? null : _toggle,
           ),
@@ -88,6 +111,10 @@ class _ServerPageState extends State<ServerPage> {
               padding: EdgeInsets.all(16),
               child: Text('Diese Adresse in der Vendifind-App unter Profil → Server eintragen:'),
             ),
+            if (_addresses.isEmpty)
+              const ListTile(
+                  leading: Icon(Icons.wifi_off),
+                  title: Text('Kein WLAN gefunden. WLAN einschalten und Server neu starten.')),
             for (final a in _addresses)
               ListTile(leading: const Icon(Icons.wifi), title: SelectableText(a)),
           ],

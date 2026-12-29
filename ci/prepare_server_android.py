@@ -4,6 +4,8 @@ import re
 import shutil
 import sys
 
+import background_service
+
 manifest = pathlib.Path("android/app/src/main/AndroidManifest.xml")
 text = manifest.read_text()
 text, count = re.subn(r"(\n\s*<application)",
@@ -14,7 +16,7 @@ if count != 1:
 text, count = re.subn(r'android:label="[^"]*"', 'android:label="Vendifind Server"', text, count=1)
 if count != 1:
     sys.exit("android:label nicht gefunden")
-manifest.write_text(text)
+manifest.write_text(background_service.add(text))
 
 # Gleiches Icon wie die App, aber grüner Grund, damit man beide unterscheiden kann.
 res = pathlib.Path("android/app/src/main/res")

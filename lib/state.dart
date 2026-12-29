@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vendifind_server/vendifind_server.dart';
 
+import 'background.dart';
 import 'demo_data.dart';
 import 'models.dart';
 import 'services.dart';
@@ -64,6 +65,7 @@ class AppState extends ChangeNotifier {
   String accountEmail = '';
   VendifindServer? localServer;
   List<String> localAddresses = [];
+  bool localServerInBackground = false;
   /// Kachel -> Zeitpunkt des Ladens.
   final Map<String, DateTime> _loadedCells = {};
   bool autoLoad = true;
@@ -242,11 +244,8 @@ class AppState extends ChangeNotifier {
     final server = VendifindServer(File('${dir.path}/server.db'));
     await server.start();
     localServer = server;
-    final interfaces = await NetworkInterface.list(type: InternetAddressType.IPv4);
-    localAddresses = [
-      for (final i in interfaces)
-        for (final a in i.addresses) 'http://${a.address}:${server.port}',
-    ];
+    localAddresses = await lanAddresses(server.port);
+    localServerInBackground = await keepServerAlive(true);
     setServerUrl('http://127.0.0.1:${server.port}');
     syncQuietly();
   }
@@ -258,6 +257,7 @@ class AppState extends ChangeNotifier {
     localAddresses = [];
     if (serverUrl == 'http://127.0.0.1:${server.port}') setServerUrl('');
     await server.stop();
+    await keepServerAlive(false);
     notifyListeners();
   }
 

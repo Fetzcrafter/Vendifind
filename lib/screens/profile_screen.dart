@@ -204,7 +204,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
             title: const Text('Server auf diesem Handy starten'),
             subtitle: Text(state.localServer == null
                 ? 'Für andere Geräte im selben WLAN. Ohne Passwort.'
-                : 'Läuft, solange die App offen ist.\n${state.localAddresses.join('\n')}'),
+                : '${state.localServerInBackground ? 'Läuft auch im Hintergrund.' : 'Nur solange die App offen ist.'}'
+                    '\n${state.localAddresses.isEmpty ? 'Kein WLAN gefunden.' : state.localAddresses.join('\n')}'),
             value: state.localServer != null,
             onChanged: _toggleServer,
           ),
