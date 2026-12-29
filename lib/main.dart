@@ -20,6 +20,7 @@ Future<void> main() async {
     state.logError(error.toString());
     return false;
   };
+  state.syncQuietly();
   runApp(AppScope(state: state, child: const VendifindApp()));
 }
 
