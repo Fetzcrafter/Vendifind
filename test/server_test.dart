@@ -116,6 +116,38 @@ void main() {
     await expectLater(a.addPhoto('osm-1', [1, 2, 3]), throwsA(isA<ServerError>()));
   });
 
+  test('Passwort ändern und Konto löschen', () async {
+    await server.stop();
+    server = VendifindServer.withStore(SqliteAccountStore(File('${dir.path}/v.db')));
+    await server.start(address: InternetAddress.loopbackIPv4, port: 0);
+    url = 'http://127.0.0.1:${server.port}';
+    const mail = 'b@example.org', old = 'ein-langes-passwort', next = 'noch-ein-passwort';
+
+    final token = await authenticate(url, mail, old, register: true);
+    await expectLater(changePassword(url, token, 'falsch-falsch', next),
+        throwsA(isA<ServerError>().having((e) => e.status, 'status', 403)));
+    final fresh = await changePassword(url, token, old, next);
+    await expectLater(uploadMachine(url, machine, token), throwsA(isA<ServerError>()));
+    await expectLater(
+        authenticate(url, mail, old, register: false), throwsA(isA<ServerError>()));
+    await uploadMachine(url, machine, fresh);
+    await DetailApi(url, token: fresh).setFavorite(machine.id, true);
+
+    await deleteServerAccount(url, fresh, next);
+    await expectLater(
+        authenticate(url, mail, next, register: false), throwsA(isA<ServerError>()));
+    expect(await loadServerMachines(url), hasLength(1));
+    final again = await authenticate(url, mail, old, register: true);
+    expect(await DetailApi(url, token: again).favorites(), isEmpty);
+  }, timeout: const Timeout(Duration(minutes: 3)));
+
+  test('X-Forwarded-For zählt nur vom eigenen Rechner', () {
+    final local = InternetAddress.loopbackIPv4, lan = InternetAddress('192.168.0.9');
+    expect(clientAddress(local, '1.2.3.4, 5.6.7.8'), '5.6.7.8');
+    expect(clientAddress(local, null), '127.0.0.1');
+    expect(clientAddress(lan, '1.2.3.4'), '192.168.0.9');
+  });
+
   test('Mit Konten darf ohne Anmeldung nur gelesen werden', () async {
     await server.stop();
     server = VendifindServer.withStore(SqliteAccountStore(File('${dir.path}/k.db')));

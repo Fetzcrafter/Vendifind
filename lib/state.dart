@@ -272,6 +272,22 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  Future<void> changeAccountPassword(String password, String newPassword) async {
+    final server = serverUrl;
+    final fresh = await changePassword(server, token, password, newPassword);
+    if (server != serverUrl) return;
+    _setAccount(fresh, accountEmail);
+    notifyListeners();
+  }
+
+  Future<void> deleteAccount(String password) async {
+    final server = serverUrl;
+    await deleteServerAccount(server, token, password);
+    if (server != serverUrl) return;
+    _setAccount('', '');
+    notifyListeners();
+  }
+
   /// Abgleich im Hintergrund, Fehler landen nur im Protokoll.
   void syncQuietly() {
     unawaited(syncServer().then<void>((_) {}).catchError((Object e) => logError('Server: $e')));

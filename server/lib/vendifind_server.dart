@@ -30,6 +30,20 @@ final _machineId = RegExp(r'^[A-Za-z0-9_-]{1,60}$');
 
 // Außerhalb der Klasse, damit nichts Unnötiges ins Isolate wandert.
 Future<String> _newDummyHash() => Isolate.run(() => hashPassword(newToken()));
+Future<String> _hash(String password) => Isolate.run(() => hashPassword(password));
+Future<bool> _verify(String password, String stored) =>
+    Isolate.run(() => verifyPassword(password, stored));
+
+/// So viele Passwörter werden höchstens gleichzeitig berechnet.
+const _maxHashing = 3;
+
+/// Adresse für die Grenzen je Anfragendem. X-Forwarded-For zählt nur, wenn die Anfrage vom
+/// selben Rechner kommt (Reverse-Proxy), und davon nur der letzte, vom Proxy ergänzte Wert.
+String clientAddress(InternetAddress? remote, String? forwarded) {
+  if (remote == null) return '';
+  final last = forwarded?.split(',').last.trim() ?? '';
+  return remote.isLoopback && last.isNotEmpty ? last : remote.address;
+}
 
 class VendifindServer {
   VendifindServer(File dataFile) : store = SqliteStore(dataFile);
@@ -45,6 +59,19 @@ class VendifindServer {
   final _actions = RateLimit(600, const Duration(hours: 1));
   // Gleiche Rechenzeit, auch wenn es die Adresse nicht gibt.
   late final Future<String> _dummyHash = _newDummyHash();
+  int _hashing = 0;
+
+  Future<T> _limited<T>(Future<T> Function() work) async {
+    if (_hashing >= _maxHashing) {
+      throw Rejected(503, 'Der Server ist gerade ausgelastet, bitte erneut versuchen.');
+    }
+    _hashing++;
+    try {
+      return await work();
+    } finally {
+      _hashing--;
+    }
+  }
 
   int get port => _http!.port;
 
@@ -237,6 +264,9 @@ class VendifindServer {
       if (token != null) await accounts.endSession(tokenHash(token));
       return _send(request, 200, {'ok': true});
     }
+    if (action == 'password' || action == 'delete') {
+      return _account(request, accounts, action, body);
+    }
     if (action != 'login' && action != 'register') throw Rejected(404, 'Unbekannte Adresse.');
 
     final email = _text(body, 'email', 254).toLowerCase();
@@ -244,15 +274,15 @@ class VendifindServer {
     if (!RegExp(r'^[^@\s]+@[^@\s]+$').hasMatch(email)) {
       throw Rejected(400, 'Bitte eine E-Mail-Adresse angeben.');
     }
-    if (password is! String || password.length < 10 || password.length > 128) {
+    if (password is! String || !_validPassword(password)) {
       throw Rejected(400, 'Passwort: 10 bis 128 Zeichen.');
     }
-    final address = request.connectionInfo?.remoteAddress.address ?? '';
+    final address = _address(request);
 
     String user;
     if (action == 'register') {
       if (!_registrations.allow(address)) throw Rejected(429, 'Zu viele Registrierungen.');
-      final hash = await Isolate.run(() => hashPassword(password));
+      final hash = await _limited(() => _hash(password));
       final id = await accounts.register(email, hash);
       if (id == null) throw Rejected(409, 'Diese Adresse ist schon registriert.');
       user = id;
@@ -263,13 +293,51 @@ class VendifindServer {
       }
       final found = await accounts.credentials(email);
       final stored = found?.$2 ?? await _dummyHash;
-      final ok = await Isolate.run(() => verifyPassword(password, stored));
+      final ok = await _limited(() => _verify(password, stored));
       if (found == null || !ok) throw Rejected(401, 'E-Mail oder Passwort falsch.');
       user = found.$1;
     }
     final token = newToken();
     await accounts.startSession(user, tokenHash(token));
     await _send(request, action == 'register' ? 201 : 200, {'token': token});
+  }
+
+  bool _validPassword(String password) => password.length >= 10 && password.length <= 128;
+
+  String _address(HttpRequest request) => clientAddress(
+      request.connectionInfo?.remoteAddress, request.headers.value('x-forwarded-for'));
+
+  /// Passwort ändern und Konto löschen: nur angemeldet und mit dem aktuellen Passwort.
+  Future<void> _account(HttpRequest request, AccountStore accounts, String action,
+      Map<String, dynamic> body) async {
+    final token = _token(request);
+    final user = token == null ? null : await accounts.sessionUser(tokenHash(token));
+    if (user == null) throw Rejected(401, 'Bitte anmelden.');
+    if (!_loginsByAddress.allow(_address(request)) || !_loginsByEmail.allow('konto-$user')) {
+      throw Rejected(429, 'Zu viele Versuche, bitte kurz warten.');
+    }
+    final password = body['password'];
+    final next = body['newPassword'];
+    if (password is! String || password.length > 128) {
+      throw Rejected(400, 'Bitte das aktuelle Passwort angeben.');
+    }
+    if (action == 'password' && (next is! String || !_validPassword(next))) {
+      throw Rejected(400, 'Neues Passwort: 10 bis 128 Zeichen.');
+    }
+    final stored = await accounts.passwordHash(user);
+    if (stored == null || !await _limited(() => _verify(password, stored))) {
+      // Nicht 401: Die Anmeldung selbst bleibt gültig.
+      throw Rejected(403, 'Das aktuelle Passwort ist falsch.');
+    }
+    if (action == 'delete') {
+      await accounts.deleteAccount(user);
+      return _send(request, 200, {'ok': true});
+    }
+    final hash = await _limited(() => _hash(next as String));
+    await accounts.setPassword(user, hash);
+    final fresh = newToken();
+    await accounts.startSession(user, tokenHash(fresh));
+    await _send(request, 200, {'token': fresh});
   }
 
   Future<void> _add(HttpRequest request, Map<String, dynamic> body, String? user) async {

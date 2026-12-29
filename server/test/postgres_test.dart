@@ -43,12 +43,23 @@ void main() {
 
     expect((await call('/health')).$2['accounts'], true);
     expect((await call('/machines', machine)).$1, 401);
-    final (status, account) = await call('/auth/register', login);
+    final (status, _) = await call('/auth/register', login);
     expect(status, 201);
     expect((await call('/auth/register', login)).$1, 409);
     final wrong = {...login, 'password': 'falsches-passwort'};
     expect((await call('/auth/login', wrong)).$1, 401);
-    final token = (await call('/auth/login', login)).$2['token'] as String;
+    var token = (await call('/auth/login', login)).$2['token'] as String;
+
+    // Passwort ändern und Konto löschen auch über PostgreSQL.
+    final changed = await call('/auth/password',
+        {'password': login['password'], 'newPassword': 'noch-ein-passwort'}, token);
+    expect(changed.$1, 200);
+    final fresh = changed.$2['token'] as String;
+    expect((await call('/machines', machine, token)).$1, 401);
+    expect((await call('/auth/delete', {'password': 'noch-ein-passwort'}, fresh)).$1, 200);
+    expect((await call('/auth/login', {...login, 'password': 'noch-ein-passwort'})).$1, 401);
+    expect((await call('/auth/register', login)).$1, 201);
+    token = (await call('/auth/login', login)).$2['token'] as String;
 
     expect((await call('/machines', machine, token)).$1, 201);
     expect((await call('/machines', machine, token)).$1, 200);
@@ -65,7 +76,6 @@ void main() {
 
     expect((await call('/auth/logout', {}, token)).$1, 200);
     expect((await call('/machines', machine, token)).$1, 401);
-    expect((await call('/machines', machine, account['token'] as String)).$1, 200);
 
     client.close(force: true);
     await server.stop();

@@ -21,3 +21,22 @@ revoke all on function app.start_session(uuid, text), app.session_user_id(text),
   app.end_session(text) from public;
 grant execute on function app.start_session(uuid, text), app.session_user_id(text),
   app.end_session(text) to vendifind_server;
+
+-- Konto verwalten. Der Server prüft vorher Anmeldung und aktuelles Passwort.
+create function app.password_hash(p_user uuid) returns text
+  language sql stable security definer set search_path = public, private as
+  $$ select password_hash from private.accounts where user_id = p_user $$;
+create function app.set_password(p_user uuid, p_password_hash text) returns void
+  language sql security definer set search_path = public, private as $$
+  update private.accounts set password_hash = p_password_hash where user_id = p_user;
+  delete from private.sessions where user_id = p_user;
+$$;
+-- Profil, Stimmen, Favoriten und Meldungen hängen per Fremdschlüssel daran.
+create function app.delete_account(p_user uuid) returns void
+  language sql security definer set search_path = public, private as
+  $$ delete from private.accounts where user_id = p_user $$;
+
+revoke all on function app.password_hash(uuid), app.set_password(uuid, text),
+  app.delete_account(uuid) from public;
+grant execute on function app.password_hash(uuid), app.set_password(uuid, text),
+  app.delete_account(uuid) to vendifind_server;

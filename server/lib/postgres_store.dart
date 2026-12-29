@@ -185,4 +185,25 @@ class PostgresStore extends AccountStore {
     await _pool.execute(Sql.named('select app.end_session(@hash)'),
         parameters: {'hash': tokenHash});
   }
+
+  @override
+  Future<String?> passwordHash(String user) async {
+    final rows = await _pool.execute(
+        Sql.named('select app.password_hash(cast(cast(@user as text) as uuid))'),
+        parameters: {'user': user});
+    return rows.first[0] as String?;
+  }
+
+  @override
+  Future<void> setPassword(String user, String passwordHash) async {
+    await _pool.execute(
+        Sql.named('select app.set_password(cast(cast(@user as text) as uuid), @hash)'),
+        parameters: {'user': user, 'hash': passwordHash});
+  }
+
+  @override
+  Future<void> deleteAccount(String user) async {
+    await _pool.execute(Sql.named('select app.delete_account(cast(cast(@user as text) as uuid))'),
+        parameters: {'user': user});
+  }
 }

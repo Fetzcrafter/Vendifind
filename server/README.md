@@ -20,8 +20,9 @@ Optionen: `--port 8080 --host 0.0.0.0 --data vendifind-daten.db --accounts`
 4. `VENDIFIND_DB=postgres://vendifind_server@localhost/vendifind` und `PGPASSWORD` setzen, Server starten.
 
 **Aus dem Internet nur über HTTPS:** einen Reverse-Proxy davorstellen (z. B. Caddy mit deinem
-DynDNS-Namen) und den Server mit `--host 127.0.0.1` starten. Hinter dem Proxy teilen sich alle
-Nutzer die Grenzen je IP-Adresse (noch offen).
+DynDNS-Namen) und den Server mit `--host 127.0.0.1` starten. Der Proxy muss `X-Forwarded-For`
+setzen (Caddy tut das von selbst), damit die Grenzen je Nutzer gelten. Ausgewertet wird der Wert
+nur bei Anfragen vom selben Rechner.
 
 ## Schnittstelle
 | Anfrage | Zweck |
@@ -32,5 +33,7 @@ Nutzer die Grenzen je IP-Adresse (noch offen).
 | `POST /machines/{id}/reports` | `{text}` |
 | `POST /auth/register`, `/auth/login` | `{email, password}` → `{token}` |
 | `POST /auth/logout` | `{}` |
+| `POST /auth/password` | `{password, newPassword}` → neues `{token}`, andere Geräte werden abgemeldet |
+| `POST /auth/delete` | `{password}` löscht das Konto |
 
 Mit Konten brauchen Eintragen und Melden `Authorization: Bearer <token>`.

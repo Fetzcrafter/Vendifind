@@ -205,6 +205,17 @@ Future<String> authenticate(String server, String email, String password,
 Future<void> endServerSession(String server, String token) =>
     _post(Uri.parse('$server/auth/logout'), <String, dynamic>{}, token);
 
+/// Liefert das neue Token; andere Geräte werden abgemeldet.
+Future<String> changePassword(
+    String server, String token, String password, String newPassword) async {
+  final data = await _post(Uri.parse('$server/auth/password'),
+      {'password': password, 'newPassword': newPassword}, token);
+  return data['token'] as String;
+}
+
+Future<void> deleteServerAccount(String server, String token, String password) =>
+    _post(Uri.parse('$server/auth/delete'), {'password': password}, token);
+
 Future<void> uploadMachine(String server, Machine m, [String token = '']) =>
     _post(Uri.parse('$server/machines'), m.toJson(), token);
 

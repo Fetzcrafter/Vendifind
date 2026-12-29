@@ -35,6 +35,15 @@ abstract class AccountStore extends Store {
   Future<void> startSession(String user, String tokenHash);
   Future<String?> sessionUser(String tokenHash);
   Future<void> endSession(String tokenHash);
+
+  Future<String?> passwordHash(String user);
+
+  /// Beendet auch alle Anmeldungen des Kontos.
+  Future<void> setPassword(String user, String passwordHash);
+
+  /// Entfernt Konto, Anmeldungen, Favoriten, Stimmen und Fotos. Eingetragene Automaten,
+  /// Preise und Meldungen bleiben ohne Bezug zum Konto.
+  Future<void> deleteAccount(String user);
 }
 
 /// Preise, Stimmen, Bestätigungen, Favoriten und Fotos. Automaten werden nur über ihre ID
@@ -320,4 +329,42 @@ class SqliteAccountStore extends SqliteStore implements AccountStore {
   @override
   Future<void> endSession(String tokenHash) async =>
       _db.execute('delete from sessions where token_hash = ?', [tokenHash]);
+
+  @override
+  Future<String?> passwordHash(String user) async {
+    final rows = _db.select('select password_hash from accounts where id = ?', [int.parse(user)]);
+    return rows.isEmpty ? null : rows.first['password_hash'] as String;
+  }
+
+  @override
+  Future<void> setPassword(String user, String passwordHash) async {
+    _db.execute(
+        'update accounts set password_hash = ? where id = ?', [passwordHash, int.parse(user)]);
+    _db.execute('delete from sessions where user_id = ?', [user]);
+  }
+
+  @override
+  Future<void> deleteAccount(String user) async {
+    _db.execute('begin');
+    try {
+      for (final sql in [
+        'delete from sessions where user_id = ?',
+        'delete from favorites where voter = ?',
+        'delete from votes where voter = ?',
+        'delete from confirmations where voter = ?',
+        'delete from photo_reports where voter = ?',
+        'delete from photos where created_by = ?',
+        "update products set created_by = '' where created_by = ?",
+        'update machines set created_by = null where created_by = ?',
+        'update reports set user_id = null where user_id = ?',
+      ]) {
+        _db.execute(sql, [user]);
+      }
+      _db.execute('delete from accounts where id = ?', [int.parse(user)]);
+      _db.execute('commit');
+    } catch (_) {
+      _db.execute('rollback');
+      rethrow;
+    }
+  }
 }

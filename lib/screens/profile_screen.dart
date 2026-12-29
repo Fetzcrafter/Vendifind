@@ -122,6 +122,56 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  Future<void> _manageAccount() async {
+    final state = AppScope.of(context);
+    if (!isSafeForPassword(state.serverUrl)) {
+      showMessage(context, 'Über das Internet nur mit https:// möglich.');
+      return;
+    }
+    var password = '';
+    var next = '';
+    final delete = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Konto verwalten'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+                obscureText: true,
+                onChanged: (v) => password = v,
+                decoration: const InputDecoration(labelText: 'Aktuelles Passwort')),
+            TextField(
+                obscureText: true,
+                onChanged: (v) => next = v,
+                decoration: const InputDecoration(
+                    labelText: 'Neues Passwort', helperText: 'Mindestens 10 Zeichen')),
+            const SizedBox(height: 12),
+            const Text('Beim Löschen verschwinden Konto, Favoriten am Server, Stimmen und '
+                'eigene Fotos. Eingetragene Automaten und Preise bleiben ohne deinen Namen.'),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, true), child: const Text('Konto löschen')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Passwort ändern')),
+        ],
+      ),
+    );
+    if (delete == null || !mounted) return;
+    try {
+      delete
+          ? await state.deleteAccount(password)
+          : await state.changeAccountPassword(password, next);
+      if (mounted) showMessage(context, delete ? 'Konto gelöscht.' : 'Passwort geändert.');
+    } catch (e) {
+      state.logError(errorText(e));
+      if (mounted) showMessage(context, e is ServerError ? e.message : errorText(e));
+    }
+  }
+
   Future<void> _sync() async {
     final state = AppScope.of(context);
     try {
@@ -160,9 +210,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
           const Card(
             child: ListTile(
               leading: Icon(Icons.science_outlined),
-              title: Text('Testversion ohne Konto'),
-              subtitle: Text('Anmeldung kommt später. Deine Eingaben bleiben auf diesem Gerät, '
-                  'außer du verbindest unten einen Server.'),
+              title: Text('Testversion'),
+              subtitle: Text('Suchen geht ohne Konto. Deine Eingaben bleiben auf diesem Gerät, '
+                  'außer du verbindest unten einen Server und meldest dich dort an.'),
             ),
           ),
           title('Darstellung'),
@@ -216,6 +266,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
               subtitle: state.token.isEmpty ? null : Text(state.accountEmail),
               onTap: state.token.isEmpty ? _signIn : state.signOut,
             ),
+          if (state.serverUrl.isNotEmpty && state.serverAccounts && state.token.isNotEmpty)
+            ListTile(
+              leading: const Icon(Icons.manage_accounts_outlined),
+              title: const Text('Konto verwalten'),
+              subtitle: const Text('Passwort ändern oder Konto löschen'),
+              onTap: _manageAccount,
+            ),
           if (state.serverUrl.isNotEmpty)
             ListTile(
               leading: const Icon(Icons.sync),
@@ -244,7 +301,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           title('Über'),
           const ListTile(
             title: Text('Datenschutz (Testversion)'),
-            subtitle: Text('Kein Konto, kein Tracking. Kartenbilder, Adresssuche und '
+            subtitle: Text('Kein Tracking. Kartenbilder, Adresssuche und '
                 'das Laden der Automaten fragen Server von OpenStreetMap und Overpass an; '
                 'dabei sehen diese deine IP-Adresse und den gesuchten Bereich. Ein verbundener '
                 'Server erhält deine eingetragenen Automaten und Meldungen (unverschlüsselt bei http).'),
