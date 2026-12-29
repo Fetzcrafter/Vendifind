@@ -22,7 +22,7 @@ class ServerPage extends StatefulWidget {
 class _ServerPageState extends State<ServerPage> {
   VendifindServer? _server;
   List<String> _addresses = [];
-  bool _accounts = false;
+  bool _accounts = true;
   bool _busy = false;
   String? _error;
   bool _background = false;

@@ -173,15 +173,25 @@ Future<Map<String, dynamic>> _post(Uri uri, Object body, [String token = '']) as
   return data;
 }
 
-/// Ob der Server Konten hat.
-Future<bool> serverHasAccounts(String server) async {
+/// Was der Server kann.
+class ServerInfo {
+  const ServerInfo({this.accounts = false, this.details = false});
+
+  final bool accounts;
+
+  /// Preise, Stimmen, Favoriten und Fotos.
+  final bool details;
+}
+
+Future<ServerInfo> serverInfo(String server) async {
   final response = await http
       .get(Uri.parse('$server/health'), headers: {'User-Agent': _userAgent})
       .timeout(const Duration(seconds: 10));
   if (response.statusCode != 200) {
     throw ServerError(response.statusCode, 'Server antwortet mit ${response.statusCode}.');
   }
-  return (jsonDecode(response.body) as Map<String, dynamic>)['accounts'] == true;
+  final data = jsonDecode(response.body) as Map<String, dynamic>;
+  return ServerInfo(accounts: data['accounts'] == true, details: data['details'] == true);
 }
 
 /// Meldet an oder registriert und liefert das Token.
@@ -213,4 +223,63 @@ Future<List<Machine>> loadServerMachines(String server) async {
   return [
     for (final m in data['machines'] as List) Machine.fromJson(m as Map<String, dynamic>),
   ];
+}
+
+/// Zugang zu Preisen, Stimmen, Favoriten und Fotos eines Servers.
+class DetailApi {
+  DetailApi(this.server, {this.token = '', this.device = ''});
+
+  final String server;
+  final String token;
+  final String device;
+
+  Map<String, String> get headers => {
+        'User-Agent': _userAgent,
+        if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+        if (device.isNotEmpty) 'X-Device': device,
+      };
+
+  String photoUrl(int id) => '$server/photos/$id';
+
+  Future<Map<String, dynamic>> _send(String method, String path,
+      {Object? json, List<int>? jpeg}) async {
+    final request = http.Request(method, Uri.parse('$server/$path'))..headers.addAll(headers);
+    if (json != null) {
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode(json);
+    }
+    if (jpeg != null) {
+      request.headers['Content-Type'] = 'image/jpeg';
+      request.bodyBytes = jpeg;
+    }
+    final response = await http.Response.fromStream(
+        await request.send().timeout(const Duration(seconds: 30)));
+    Map<String, dynamic> data = {};
+    try {
+      data = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    } catch (_) {}
+    if (response.statusCode >= 300) {
+      throw ServerError(response.statusCode,
+          data['error'] as String? ?? 'Server antwortet mit ${response.statusCode}.');
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> details(String machine) =>
+      _send('GET', 'machines/$machine/details');
+  Future<void> addProduct(String machine, String name, double price) =>
+      _send('POST', 'machines/$machine/products', json: {'name': name, 'price': price});
+  Future<void> vote(int product, int value) =>
+      _send('POST', 'products/$product/vote', json: {'value': value});
+  Future<void> confirm(String machine) =>
+      _send('POST', 'machines/$machine/confirm', json: <String, dynamic>{});
+  Future<List<String>> favorites() async =>
+      ((await _send('GET', 'favorites'))['favorites'] as List).cast<String>();
+  Future<void> setFavorite(String machine, bool on) =>
+      _send('POST', 'favorites', json: {'id': machine, 'on': on});
+  Future<void> addPhoto(String machine, List<int> jpeg) =>
+      _send('POST', 'machines/$machine/photos', jpeg: jpeg);
+  Future<void> reportPhoto(int id) =>
+      _send('POST', 'photos/$id/reports', json: <String, dynamic>{});
+  Future<void> deletePhoto(int id) => _send('DELETE', 'photos/$id');
 }
