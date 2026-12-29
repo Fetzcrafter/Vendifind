@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
 
+import 'design.dart';
 import 'models.dart';
 import 'state.dart';
 
@@ -124,18 +125,18 @@ class MachineTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
-    return Card(
-      child: ListTile(
-        onTap: onTap,
-        leading: CircleAvatar(
-          backgroundColor: machine.category.color,
-          foregroundColor: Colors.black,
-          child: Icon(machine.category.icon),
+    final open = state.reports.containsKey(machine.id) ? null : machine.isOpen(DateTime.now());
+    return DropIn(
+      key: ValueKey('drop-${machine.id}'),
+      child: Card(
+        child: ListTile(
+          onTap: onTap,
+          leading: MachinePin(category: machine.category, open: open),
+          title: Text(machine.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Text('${statusLine(state, machine)}\n${sourceLabel(machine)}'),
+          isThreeLine: true,
+          trailing: trailing,
         ),
-        title: Text(machine.name),
-        subtitle: Text('${statusLine(state, machine)}\n${sourceLabel(machine)}'),
-        isThreeLine: true,
-        trailing: trailing,
       ),
     );
   }

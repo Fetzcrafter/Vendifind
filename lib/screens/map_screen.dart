@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../design.dart';
 import '../models.dart';
 import '../services.dart';
 import '../state.dart';
@@ -41,7 +42,9 @@ class MapScreen extends StatefulWidget {
   State<MapScreen> createState() => _MapScreenState();
 }
 
-class _MapScreenState extends State<MapScreen> {
+class _MapScreenState extends State<MapScreen> with SingleTickerProviderStateMixin {
+  late final _glow =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 2200));
   final _map = MapController();
   double _zoom = 14;
   String? _selectedId;
@@ -61,6 +64,7 @@ class _MapScreenState extends State<MapScreen> {
     _debounce?.cancel();
     mapTarget.removeListener(_onTarget);
     _map.dispose();
+    _glow.dispose();
     super.dispose();
   }
 
@@ -139,6 +143,14 @@ class _MapScreenState extends State<MapScreen> {
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
+    final still = MediaQuery.of(context).disableAnimations;
+    if (still) {
+      _glow
+        ..stop()
+        ..value = 0.5;
+    } else if (!_glow.isAnimating) {
+      _glow.repeat(reverse: true);
+    }
     final machines = state.visible;
     final selected = machines.where((m) => m.id == _selectedId).firstOrNull;
     final clusters = clusterMachines(machines, _zoom);
@@ -184,7 +196,7 @@ class _MapScreenState extends State<MapScreen> {
                       ),
                     ),
                   ),
-                for (final c in clusters) _marker(c),
+                for (final c in clusters) _marker(c, state),
               ],
             ),
             const SimpleAttributionWidget(source: Text('OpenStreetMap-Mitwirkende')),
@@ -267,7 +279,7 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
-  Marker _marker(Cluster c) {
+  Marker _marker(Cluster c, AppState state) {
     if (c.machines.length > 1) {
       return Marker(
         point: c.center,
@@ -275,36 +287,33 @@ class _MapScreenState extends State<MapScreen> {
         height: 48,
         child: GestureDetector(
           onTap: () => _moveTo(c.center, min(_zoom + 2, 19)),
-          child: CircleAvatar(
-            backgroundColor: Colors.white,
-            foregroundColor: Colors.black,
-            child: Text('${c.machines.length}',
-                style: const TextStyle(fontWeight: FontWeight.bold)),
-          ),
+          child: ClusterRing(machines: c.machines),
         ),
       );
     }
     final m = c.machines.single;
     final selected = m.id == _selectedId;
+    final open = state.reports.containsKey(m.id) ? null : m.isOpen(DateTime.now());
     return Marker(
       point: m.position,
-      width: 48,
-      height: 48,
+      width: 56,
+      height: 64,
       child: Semantics(
         button: true,
         label: m.name,
         child: GestureDetector(
           onTap: () => setState(() => _selectedId = m.id),
           child: Center(
-            child: Container(
-              width: selected ? 46 : 36,
-              height: selected ? 46 : 36,
-              decoration: BoxDecoration(
-                color: m.category.color,
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: selected ? 3 : 1),
+            child: AnimatedScale(
+              scale: selected ? 1.25 : 1,
+              duration: MediaQuery.of(context).disableAnimations
+                  ? Duration.zero
+                  : const Duration(milliseconds: 320),
+              curve: Curves.easeOutBack,
+              child: RepaintBoundary(
+                child: MachinePin(
+                    category: m.category, open: open, selected: selected, glow: _glow),
               ),
-              child: Icon(m.category.icon, color: Colors.black, size: 20),
             ),
           ),
         ),
