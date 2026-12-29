@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:vendifind_server/postgres_store.dart';
 import 'package:vendifind_server/vendifind_server.dart';
 
-/// Start: vendifind-server [--port 8080] [--host 0.0.0.0] [--data daten.json] [--accounts]
+/// Start: vendifind-server [--port 8080] [--host 0.0.0.0] [--data daten.db] [--accounts]
 /// Mit Konten: VENDIFIND_DB=postgres://vendifind_server@localhost/vendifind und PGPASSWORD.
 Future<void> main(List<String> args) async {
   String option(String name, String fallback) {
@@ -14,9 +14,9 @@ Future<void> main(List<String> args) async {
   final database = option('database', Platform.environment['VENDIFIND_DB'] ?? '');
   final VendifindServer server;
   if (database.isEmpty) {
-    final file = File(option('data', 'vendifind-daten.json'));
+    final file = File(option('data', 'vendifind-daten.db'));
     server = VendifindServer.withStore(
-        args.contains('--accounts') ? JsonAccountStore(file) : JsonStore(file));
+        args.contains('--accounts') ? SqliteAccountStore(file) : SqliteStore(file));
   } else {
     server = VendifindServer.withStore(
         await PostgresStore.open(database, password: Platform.environment['PGPASSWORD']));

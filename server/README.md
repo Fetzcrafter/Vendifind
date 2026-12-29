@@ -1,18 +1,18 @@
 # Vendifind-Server
 
 Zwei Betriebsarten:
-- **Ohne Datenbank:** eine JSON-Datei, keine Anmeldung. Nur im eigenen WLAN.
-- **Mit PostgreSQL + PostGIS:** Konten mit E-Mail und Passwort, Schema aus `../db`.
+- **Eingebaute Datenbank (SQLite):** nichts zu installieren, eine Datei. Konten mit `--accounts`.
+- **PostgreSQL + PostGIS** (für den Dauerbetrieb): Konten mit E-Mail und Passwort, Schema aus `../db`.
 
 ## Starten
-- Fertiges Programm aus dem Release `server-test-…` ausführen (Windows, Linux, macOS)
+- Archiv aus dem Release `server-test-…` entpacken und `bundle/bin/server` starten (Windows, Linux)
 - oder mit Dart: `dart pub get && dart run bin/server.dart`
 - oder in der App: Profil → Server → „Server auf diesem Handy starten“
 - oder als eigene Android-App `vendifind-server-….apk` (Quelle: `../server_app`), dort auch mit Test-Konten
 
-Optionen: `--port 8080 --host 0.0.0.0 --data vendifind-daten.json --accounts`
+Optionen: `--port 8080 --host 0.0.0.0 --data vendifind-daten.db --accounts`
 
-## Mit Konten
+## PostgreSQL
 1. PostgreSQL und PostGIS installieren, Datenbank `vendifind` anlegen.
 2. Als Datenbank-Administrator in `db/` ausführen: `platform/selfhosted.sql`, alle `migrations/*.sql`,
    `platform/selfhosted_accounts.sql`, `platform/selfhosted_sessions.sql`.

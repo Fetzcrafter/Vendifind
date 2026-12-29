@@ -39,9 +39,9 @@ class _ServerPageState extends State<ServerPage> {
     try {
       if (on) {
         final dir = await getApplicationSupportDirectory();
-        final file = File('${dir.path}/server.json');
+        final file = File('${dir.path}/server.db');
         final server = VendifindServer.withStore(
-            _accounts ? JsonAccountStore(file) : JsonStore(file));
+            _accounts ? SqliteAccountStore(file) : SqliteStore(file));
         await server.start();
         _server = server;
         final interfaces = await NetworkInterface.list(type: InternetAddressType.IPv4);

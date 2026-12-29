@@ -1,7 +1,7 @@
 /// Server für Vendifind. Läuft auf PC und in der App.
 ///
-/// Mit [JsonStore] ohne Anmeldung (nur im eigenen Netz betreiben), mit einer
-/// [AccountStore]-Ablage (PostgreSQL) mit Konten. Verschlüsselt selbst nicht.
+/// Mit [SqliteStore] ohne Anmeldung (nur im eigenen Netz betreiben), mit einer
+/// [AccountStore]-Ablage (SQLite oder PostgreSQL) mit Konten. Verschlüsselt selbst nicht.
 library;
 
 import 'dart:convert';
@@ -13,7 +13,7 @@ import 'store.dart';
 
 export 'store.dart';
 
-const serverVersion = '0.2.0';
+const serverVersion = '0.3.0';
 
 /// Muss zu den Kategorien der App passen (wird dort getestet).
 const categories = {
@@ -23,7 +23,7 @@ const categories = {
 const _maxBody = 16 * 1024;
 
 class VendifindServer {
-  VendifindServer(File dataFile) : store = JsonStore(dataFile);
+  VendifindServer(File dataFile) : store = SqliteStore(dataFile);
   VendifindServer.withStore(this.store);
 
   final Store store;

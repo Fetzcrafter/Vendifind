@@ -14,7 +14,7 @@ void main() {
 
   setUp(() async {
     dir = Directory.systemTemp.createTempSync('vendifind');
-    server = VendifindServer(File('${dir.path}/daten.json'));
+    server = VendifindServer(File('${dir.path}/daten.db'));
     await server.start(address: InternetAddress.loopbackIPv4, port: 0);
     url = 'http://127.0.0.1:${server.port}';
   });
@@ -42,9 +42,9 @@ void main() {
     expect((await loadServerMachines(url)).map((m) => m.name), ['Eierautomat am Hof']);
 
     await server.stop();
-    server = VendifindServer(File('${dir.path}/daten.json'));
+    server = VendifindServer(File('${dir.path}/daten.db'));
     await server.start(address: InternetAddress.loopbackIPv4, port: 0);
-    expect((server.store as JsonStore).count, 1);
+    expect((server.store as SqliteStore).count, 1);
   });
 
   test('Unsinn wird abgelehnt', () async {
@@ -55,12 +55,12 @@ void main() {
     expect(await post('{"id":"a","name":"x","category":"snack","lat":500,"lon":0}'), 400);
     expect(await post('{}', 'text/plain'), 415);
     expect(await post('x' * 20000), 413);
-    expect((server.store as JsonStore).count, 0);
+    expect((server.store as SqliteStore).count, 0);
   });
 
-  test('Konten ohne Datenbank: anmelden, eintragen, abmelden', () async {
+  test('Konten mit eingebauter Datenbank: anmelden, eintragen, abmelden', () async {
     await server.stop();
-    server = VendifindServer.withStore(JsonAccountStore(File('${dir.path}/konten.json')));
+    server = VendifindServer.withStore(SqliteAccountStore(File('${dir.path}/konten.db')));
     await server.start(address: InternetAddress.loopbackIPv4, port: 0);
     url = 'http://127.0.0.1:${server.port}';
 

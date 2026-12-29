@@ -239,7 +239,7 @@ class AppState extends ChangeNotifier {
   Future<void> startLocalServer() async {
     if (localServer != null) return;
     final dir = await getApplicationSupportDirectory();
-    final server = VendifindServer(File('${dir.path}/server.json'));
+    final server = VendifindServer(File('${dir.path}/server.db'));
     await server.start();
     localServer = server;
     final interfaces = await NetworkInterface.list(type: InternetAddressType.IPv4);
