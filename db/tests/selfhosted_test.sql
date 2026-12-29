@@ -113,6 +113,15 @@ do $$ begin
   assert (select count(*) from public.machine_report_counts) = 0;
 end $$;
 
+-- Admin-Sperre kann der Betreiber nicht aufheben.
+reset role;
+update public.machines set status = 'removed';
+set role authenticated;
+set app.user_id = :'o';
+do $$ begin
+  assert public.changed($q$ update public.machines set status = 'active' $q$) = 0, 'Sperre bleibt';
+end $$;
+
 -- Konto löschen: persönliche Daten weg, Angaben bleiben anonym.
 reset role;
 delete from private.accounts where user_id in (:'a', :'b');

@@ -65,8 +65,10 @@ create policy insert_own on public.machines for insert with check (
   created_by = app.user_id() and (
     (origin = 'user' and operator_id is null) or
     (origin = 'operator' and app.is_member(operator_id))));
+-- 'removed' ist die Admin-Sperre: Betreiber können sie weder setzen noch aufheben.
 create policy update_operator on public.machines for update
-  using (app.operates(id) or app.is_admin());
+  using (app.is_admin() or (app.operates(id) and status <> 'removed'))
+  with check (app.is_admin() or (app.operates(id) and status <> 'removed'));
 
 -- Angaben
 grant select (id, machine_id, kind, origin, product_name, price_minor, currency, value, lang,
@@ -84,7 +86,8 @@ create policy insert_own on public.statements for insert with check (
   and (origin = 'user' or (origin = 'operator' and app.operates(machine_id))));
 -- Ausblenden statt löschen: Moderation und Betreiber eigene Betreiber-Angaben.
 create policy hide on public.statements for update
-  using (app.is_admin() or (origin = 'operator' and app.operates(machine_id)));
+  using (app.is_admin() or (origin = 'operator' and hidden_at is null and app.operates(machine_id)))
+  with check (app.is_admin() or (origin = 'operator' and hidden_at is not null));
 
 -- Stimmen: jeder sieht nur seine; Summen gibt es über die Sicht statement_scores.
 grant select, delete, insert, update (value) on public.votes to authenticated;
