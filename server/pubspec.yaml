@@ -1,0 +1,7 @@
+name: vendifind_server
+description: Kleiner Test-Server für Vendifind, ohne Abhängigkeiten.
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: ^3.6.0
