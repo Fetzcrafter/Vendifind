@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../design.dart';
 import '../models.dart';
 import '../services.dart';
 import '../widgets.dart';
@@ -104,7 +105,8 @@ class _ServerDetailsState extends State<ServerDetails> {
     final remove = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        content: Image.network(widget.api.photoUrl(id), headers: widget.api.headers),
+        content: Image.network(widget.api.photoUrl(id),
+            headers: widget.api.headers, loadingBuilder: imageProgress),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context, true),
@@ -128,7 +130,12 @@ class _ServerDetailsState extends State<ServerDetails> {
         trailing: TextButton(onPressed: _load, child: const Text('Erneut')),
       );
     }
-    if (data == null) return const Center(child: CircularProgressIndicator());
+    if (data == null) {
+      return const Padding(
+        padding: EdgeInsets.all(16),
+        child: Center(child: VendLoader(label: 'Wird vom Server geladen …')),
+      );
+    }
 
     final products = (data['products'] as List).cast<Map<String, dynamic>>();
     final photos = (data['photos'] as List).cast<Map<String, dynamic>>();
@@ -158,6 +165,7 @@ class _ServerDetailsState extends State<ServerDetails> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        LoadingBar(busy: _busy),
         for (final p in products)
           Card(
             child: ListTile(
@@ -203,6 +211,7 @@ class _ServerDetailsState extends State<ServerDetails> {
                         borderRadius: BorderRadius.circular(8),
                         child: Image.network(
                           widget.api.photoUrl(p['id'] as int),
+                          loadingBuilder: imageProgress,
                           headers: widget.api.headers,
                           width: 140,
                           height: 140,

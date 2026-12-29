@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../design.dart';
 import '../services.dart';
 import '../state.dart';
 import '../widgets.dart';
@@ -17,6 +18,17 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   int _taps = 0;
   DateTime _lastTap = DateTime(0);
+  int _running = 0;
+
+  /// Zeigt oben den Ladebalken, solange [action] läuft.
+  Future<T> _busy<T>(Future<T> Function() action) async {
+    setState(() => _running++);
+    try {
+      return await action();
+    } finally {
+      if (mounted) setState(() => _running--);
+    }
+  }
 
   Future<void> _versionTapped() async {
     final now = DateTime.now();
@@ -36,7 +48,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Future<void> _moveDemo() async {
     final state = AppScope.of(context);
     try {
-      final p = await currentPosition();
+      final p = await _busy(currentPosition);
       state.setUserPosition(p);
       state.moveDemoData(p);
       mapTarget.value = p;
@@ -114,7 +126,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
     if (register == null || !mounted) return;
     try {
-      await state.signIn(email, password, register: register);
+      await _busy(() => state.signIn(email, password, register: register));
       if (mounted) showMessage(context, 'Angemeldet.');
     } catch (e) {
       state.logError(errorText(e));
@@ -162,9 +174,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
     if (delete == null || !mounted) return;
     try {
-      delete
-          ? await state.deleteAccount(password)
-          : await state.changeAccountPassword(password, next);
+      await _busy(() => delete
+          ? state.deleteAccount(password)
+          : state.changeAccountPassword(password, next));
       if (mounted) showMessage(context, delete ? 'Konto gelöscht.' : 'Passwort geändert.');
     } catch (e) {
       state.logError(errorText(e));
@@ -175,7 +187,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Future<void> _sync() async {
     final state = AppScope.of(context);
     try {
-      final count = await state.syncServer();
+      final count = await _busy(state.syncServer);
       if (mounted) showMessage(context, 'Abgeglichen: $count Einträge auf dem Server.');
     } catch (e) {
       state.logError(errorText(e));
@@ -186,7 +198,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Future<void> _toggleServer(bool on) async {
     final state = AppScope.of(context);
     try {
-      on ? await state.startLocalServer() : await state.stopLocalServer();
+      await _busy(() => on ? state.startLocalServer() : state.stopLocalServer());
     } catch (e) {
       state.logError(errorText(e));
       if (mounted) showMessage(context, errorText(e));
@@ -202,7 +214,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
         );
 
     return SafeArea(
-      child: ListView(
+      child: Column(
+        children: [
+          LoadingBar(busy: _running > 0),
+          Expanded(child: _content(context, state, title)),
+        ],
+      ),
+    );
+  }
+
+  Widget _content(BuildContext context, AppState state, Widget Function(String) title) {
+      return ListView(
         padding: const EdgeInsets.all(16),
         children: [
           Text('Profil', style: Theme.of(context).textTheme.headlineSmall),
@@ -312,7 +334,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
             onTap: _versionTapped,
           ),
         ],
-      ),
-    );
+      );
   }
 }

@@ -158,3 +158,104 @@ class DropIn extends StatelessWidget {
     );
   }
 }
+
+/// Ladeanimation: Ein Produkt fällt im Automaten ins Ausgabefach.
+class VendLoader extends StatefulWidget {
+  const VendLoader({super.key, this.size = 48, this.label});
+
+  final double size;
+  final String? label;
+
+  @override
+  State<VendLoader> createState() => _VendLoaderState();
+}
+
+class _VendLoaderState extends State<VendLoader> with SingleTickerProviderStateMixin {
+  late final _fall =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
+
+  @override
+  void dispose() {
+    _fall.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.of(context).disableAnimations) {
+      _fall
+        ..stop()
+        ..value = 0.6;
+    } else if (!_fall.isAnimating) {
+      _fall.repeat();
+    }
+    return Semantics(
+      label: widget.label ?? 'Lädt',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CustomPaint(
+              size: Size(widget.size * 0.8, widget.size),
+              painter: _LoaderPainter(_fall, Theme.of(context).colorScheme.primary)),
+          if (widget.label != null)
+            Padding(padding: const EdgeInsets.only(top: 8), child: Text(widget.label!)),
+        ],
+      ),
+    );
+  }
+}
+
+class _LoaderPainter extends CustomPainter {
+  _LoaderPainter(this.fall, this.color) : super(repaint: fall);
+
+  final Animation<double> fall;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5
+      ..color = color;
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(w * 0.22)), line);
+    canvas.drawLine(Offset(w * 0.25, h * 0.78), Offset(w * 0.75, h * 0.78), line);
+    final y = h * (0.2 + 0.46 * Curves.bounceOut.transform(fall.value));
+    canvas.drawCircle(Offset(w / 2, y), w * 0.16, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_LoaderPainter old) => old.color != color || old.fall != fall;
+}
+
+/// Schmaler Balken, der weich ein- und ausklappt, solange etwas läuft.
+class LoadingBar extends StatelessWidget {
+  const LoadingBar({super.key, required this.busy});
+
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) => AnimatedSize(
+        duration: MediaQuery.of(context).disableAnimations
+            ? Duration.zero
+            : const Duration(milliseconds: 200),
+        child: busy
+            ? const LinearProgressIndicator(minHeight: 4, semanticsLabel: 'Lädt')
+            : const SizedBox(width: double.infinity),
+      );
+}
+
+/// Zeigt beim Laden eines Bildes den Fortschritt.
+Widget imageProgress(BuildContext context, Widget child, ImageChunkEvent? progress) {
+  if (progress == null) return child;
+  final total = progress.expectedTotalBytes;
+  return SizedBox(
+    width: 140,
+    height: 140,
+    child: Center(
+      child: CircularProgressIndicator(
+          value: total == null ? null : progress.cumulativeBytesLoaded / total),
+    ),
+  );
+}

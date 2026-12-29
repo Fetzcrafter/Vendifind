@@ -208,6 +208,7 @@ class _MapScreenState extends State<MapScreen> with SingleTickerProviderStateMix
             children: [
               const SizedBox(height: 8),
               const CategoryChips(scroll: true),
+              LoadingBar(busy: _loading),
               Padding(
                 padding: const EdgeInsets.all(12),
                 child: Row(
@@ -215,10 +216,7 @@ class _MapScreenState extends State<MapScreen> with SingleTickerProviderStateMix
                     FilledButton.tonalIcon(
                       onPressed: _loading ? null : () => _loadOsm(force: true),
                       icon: _loading
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2))
+                          ? const VendLoader(size: 20)
                           : const Icon(Icons.download_outlined),
                       label: Text(_loading
                           ? 'Lädt …'
