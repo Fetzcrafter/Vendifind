@@ -7,14 +7,17 @@ library;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
+import 'photo.dart';
 import 'security.dart';
 import 'store.dart';
 
 export 'network.dart';
+export 'photo.dart';
 export 'store.dart';
 
-const serverVersion = '0.3.0';
+const serverVersion = '0.4.0';
 
 /// Muss zu den Kategorien der App passen (wird dort getestet).
 const categories = {
@@ -22,6 +25,8 @@ const categories = {
 };
 
 const _maxBody = 16 * 1024;
+const _maxPhoto = 2 * 1024 * 1024;
+final _machineId = RegExp(r'^[A-Za-z0-9_-]{1,60}$');
 
 // Außerhalb der Klasse, damit nichts Unnötiges ins Isolate wandert.
 Future<String> _newDummyHash() => Isolate.run(() => hashPassword(newToken()));
@@ -37,6 +42,7 @@ class VendifindServer {
   final _loginsByAddress = RateLimit(30, const Duration(minutes: 10));
   final _registrations = RateLimit(10, const Duration(hours: 1));
   final _writes = RateLimit(120, const Duration(hours: 1));
+  final _actions = RateLimit(600, const Duration(hours: 1));
   // Gleiche Rechenzeit, auch wenn es die Adresse nicht gibt.
   late final Future<String> _dummyHash = _newDummyHash();
 
@@ -61,7 +67,12 @@ class VendifindServer {
       final method = request.method;
       if (method == 'GET' && path.length == 1 && path[0] == 'health') {
         await _send(request, 200,
-            {'app': 'vendifind', 'version': serverVersion, 'accounts': store is AccountStore});
+            {
+          'app': 'vendifind',
+          'version': serverVersion,
+          'accounts': store is AccountStore,
+          'details': store is DetailStore,
+        });
       } else if (method == 'GET' && path.length == 1 && path[0] == 'machines') {
         final list = await store.list(_box(request.uri.queryParameters));
         await _send(request, 200, {'machines': list});
@@ -76,7 +87,7 @@ class VendifindServer {
         await _report(request, path[1], await _body(request), user);
       } else if (method == 'POST' && path.length == 2 && path[0] == 'auth') {
         await _auth(request, path[1]);
-      } else {
+      } else if (!await _details(request, method, path)) {
         await _send(request, 404, {'error': 'Unbekannte Adresse.'});
       }
     } on Rejected catch (e) {
@@ -109,6 +120,112 @@ class VendifindServer {
     if (user == null) throw Rejected(401, 'Bitte anmelden.');
     if (!_writes.allow(user)) throw Rejected(429, 'Zu viele Einträge, bitte später.');
     return user;
+  }
+
+  /// Wer fragt? Mit Konten das Konto, sonst die Geräte-Kennung aus der App.
+  Future<String?> _voter(HttpRequest request) async {
+    final accounts = store;
+    if (accounts is AccountStore) {
+      final token = _token(request);
+      return token == null ? null : await accounts.sessionUser(tokenHash(token));
+    }
+    final device = request.headers.value('x-device') ?? '';
+    return _machineId.hasMatch(device) ? 'geraet-$device' : null;
+  }
+
+  Future<String> _requireVoter(HttpRequest request) async {
+    final voter = await _voter(request);
+    if (voter == null) throw Rejected(401, 'Bitte anmelden.');
+    if (!_actions.allow(voter)) throw Rejected(429, 'Zu viele Aktionen, bitte später.');
+    return voter;
+  }
+
+  /// Preise, Stimmen, Bestätigungen, Favoriten, Fotos. false = Adresse gehört nicht hierher.
+  Future<bool> _details(HttpRequest request, String method, List<String> path) async {
+    final details = store;
+    if (details is! DetailStore || path.isEmpty) return false;
+    final d = details as DetailStore;
+    final get = method == 'GET', post = method == 'POST';
+
+    if (path.length == 3 && path[0] == 'machines') {
+      final machine = path[1];
+      if (!_machineId.hasMatch(machine)) throw Rejected(400, 'id ist ungültig.');
+      if (get && path[2] == 'details') {
+        await _send(request, 200, d.details(machine, await _voter(request)));
+      } else if (post && path[2] == 'products') {
+        final voter = await _requireVoter(request);
+        final body = await _body(request);
+        final name = _text(body, 'name', 40);
+        final price = body['price'];
+        if (name.isEmpty || price is! num || !price.isFinite || price <= 0 || price > 1000) {
+          throw Rejected(400, 'Produkt oder Preis ist ungültig.');
+        }
+        d.addProduct(machine, name, (price * 100).round(), voter);
+        await _send(request, 201, {'ok': true});
+      } else if (post && path[2] == 'confirm') {
+        final voter = await _requireVoter(request);
+        await _body(request);
+        d.confirm(machine, voter);
+        await _send(request, 200, {'ok': true});
+      } else if (post && path[2] == 'photos') {
+        final voter = await _requireVoter(request);
+        if (request.headers.contentType?.mimeType != 'image/jpeg') {
+          throw Rejected(415, 'Nur JPEG-Fotos.');
+        }
+        final clean = cleanJpeg(await _bytes(request, _maxPhoto));
+        if (clean == null) throw Rejected(400, 'Das ist kein gültiges JPEG.');
+        await _send(request, 201, {'id': d.addPhoto(machine, voter, clean)});
+      } else {
+        return false;
+      }
+      return true;
+    }
+
+    if (path.length == 1 && path[0] == 'favorites') {
+      if (get) {
+        final voter = await _requireVoter(request);
+        await _send(request, 200, {'favorites': d.favorites(voter)});
+      } else if (post) {
+        final voter = await _requireVoter(request);
+        final body = await _body(request);
+        final id = body['id'];
+        if (id is! String || !_machineId.hasMatch(id)) throw Rejected(400, 'id ist ungültig.');
+        d.setFavorite(voter, id, body['on'] == true);
+        await _send(request, 200, {'ok': true});
+      } else {
+        return false;
+      }
+      return true;
+    }
+
+    final number = path.length >= 2 ? int.tryParse(path[1]) : null;
+    if (number == null) return false;
+    if (post && path.length == 3 && path[0] == 'products' && path[2] == 'vote') {
+      final voter = await _requireVoter(request);
+      final value = (await _body(request))['value'];
+      if (value != 1 && value != 0 && value != -1) throw Rejected(400, 'value ist ungültig.');
+      if (!d.vote(number, voter, value as int)) throw Rejected(404, 'Produkt unbekannt.');
+    } else if (get && path.length == 2 && path[0] == 'photos') {
+      final data = d.photo(number);
+      if (data == null) throw Rejected(404, 'Foto unbekannt.');
+      request.response
+        ..headers.contentType = ContentType('image', 'jpeg')
+        ..headers.set('x-content-type-options', 'nosniff')
+        ..add(data);
+      await request.response.close();
+      return true;
+    } else if (post && path.length == 3 && path[0] == 'photos' && path[2] == 'reports') {
+      final voter = await _requireVoter(request);
+      await _body(request);
+      if (!d.reportPhoto(number, voter)) throw Rejected(404, 'Foto unbekannt.');
+    } else if (method == 'DELETE' && path.length == 2 && path[0] == 'photos') {
+      final voter = await _requireVoter(request);
+      if (!d.deletePhoto(number, voter)) throw Rejected(404, 'Kein eigenes Foto.');
+    } else {
+      return false;
+    }
+    await _send(request, 200, {'ok': true});
+    return true;
   }
 
   Future<void> _auth(HttpRequest request, String action) async {
@@ -206,19 +323,24 @@ class VendifindServer {
     if (request.headers.contentType?.mimeType != 'application/json') {
       throw Rejected(415, 'Bitte JSON senden.');
     }
-    final bytes = <int>[];
-    var size = 0;
-    // Zu Großes zu Ende lesen, aber nicht behalten, damit die Antwort ankommt.
-    await for (final chunk in request) {
-      size += chunk.length;
-      if (size <= _maxBody) bytes.addAll(chunk);
-    }
-    if (size > _maxBody) throw Rejected(413, 'Anfrage zu groß.');
+    final bytes = await _bytes(request, _maxBody);
     try {
       return jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
     } catch (_) {
       throw Rejected(400, 'Kein gültiges JSON.');
     }
+  }
+
+  Future<Uint8List> _bytes(HttpRequest request, int max) async {
+    final bytes = BytesBuilder();
+    var size = 0;
+    // Zu Großes zu Ende lesen, aber nicht behalten, damit die Antwort ankommt.
+    await for (final chunk in request) {
+      size += chunk.length;
+      if (size <= max) bytes.add(chunk);
+    }
+    if (size > max) throw Rejected(413, 'Anfrage zu groß.');
+    return bytes.takeBytes();
   }
 
   Future<void> _send(HttpRequest request, int status, Object body) async {

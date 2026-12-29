@@ -203,7 +203,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           SwitchListTile(
             title: const Text('Server auf diesem Handy starten'),
             subtitle: Text(state.localServer == null
-                ? 'Für andere Geräte im selben WLAN. Ohne Passwort.'
+                ? 'Für andere Geräte im selben WLAN. Mit Konto.'
                 : '${state.localServerInBackground ? 'Läuft auch im Hintergrund.' : 'Nur solange die App offen ist.'}'
                     '\n${state.localAddresses.isEmpty ? 'Kein WLAN gefunden.' : state.localAddresses.join('\n')}'),
             value: state.localServer != null,

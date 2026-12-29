@@ -5,6 +5,7 @@ import '../models.dart';
 import '../state.dart';
 import '../widgets.dart';
 import 'demo_screens.dart';
+import 'server_details.dart';
 
 Future<void> openMachine(BuildContext context, Machine m) async {
   if (m.category.adult && !await ensureAdult(context)) return;
@@ -28,8 +29,7 @@ class DetailScreen extends StatelessWidget {
 
   Future<void> _addPrice(BuildContext context) async {
     final state = AppScope.of(context);
-    final product = await showDialog<Product>(
-        context: context, builder: (_) => const _PriceDialog());
+    final product = await askPrice(context);
     if (product != null) state.addProduct(machine.id, product);
   }
 
@@ -98,9 +98,24 @@ class DetailScreen extends StatelessWidget {
             runSpacing: 8,
             children: [
               OutlinedButton(
-                  onPressed: () {
+                  onPressed: () async {
                     state.confirm(machine.id);
-                    showMessage(context, 'Bestätigt (nur auf diesem Gerät gespeichert).');
+                    final api = state.detailApi;
+                    var shared = false;
+                    if (api != null && state.canShare) {
+                      try {
+                        await api.confirm(machine.id);
+                        shared = true;
+                      } catch (e) {
+                        state.logError(errorText(e));
+                      }
+                    }
+                    if (!context.mounted) return;
+                    showMessage(
+                        context,
+                        shared
+                            ? 'Bestätigt und an den Server gesendet.'
+                            : 'Bestätigt (nur auf diesem Gerät gespeichert).');
                   },
                   child: const Text('Alles stimmt')),
               if (report == null) ...[
@@ -121,11 +136,19 @@ class DetailScreen extends StatelessWidget {
           title('Produkte und Preise'),
           if (products.isEmpty) const Text('Noch keine Angaben.'),
           for (var i = 0; i < products.length; i++) _productCard(context, state, products[i], i),
-          OutlinedButton.icon(
-            onPressed: () => _addPrice(context),
-            icon: const Icon(Icons.add),
-            label: const Text('Produkt oder Preis ergänzen'),
-          ),
+          if (state.detailApi == null)
+            OutlinedButton.icon(
+              onPressed: () => _addPrice(context),
+              icon: const Icon(Icons.add),
+              label: const Text('Produkt oder Preis ergänzen'),
+            )
+          else
+            ServerDetails(
+              key: ValueKey('${state.serverUrl}|${state.token}|${machine.id}'),
+              machine: machine,
+              api: state.detailApi!,
+              canShare: state.canShare,
+            ),
           title('Zahlungsarten'),
           if (machine.payments.isEmpty)
             const Text('Unbekannt')
@@ -178,6 +201,9 @@ double? parsePrice(String text) {
   final value = double.tryParse(text.trim().replaceAll(',', '.'));
   return value == null || !value.isFinite || value <= 0 || value > 1000 ? null : value;
 }
+
+Future<Product?> askPrice(BuildContext context) =>
+    showDialog<Product>(context: context, builder: (_) => const _PriceDialog());
 
 class _PriceDialog extends StatefulWidget {
   const _PriceDialog();

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
@@ -63,6 +64,8 @@ class AppState extends ChangeNotifier {
   bool serverAccounts = false;
   String token = '';
   String accountEmail = '';
+  bool serverDetails = false;
+  String deviceId = '';
   VendifindServer? localServer;
   List<String> localAddresses = [];
   bool localServerInBackground = false;
@@ -115,6 +118,7 @@ class AppState extends ChangeNotifier {
     token = _prefs.getString('token') ?? '';
     accountEmail = _prefs.getString('accountEmail') ?? '';
     serverAccounts = token.isNotEmpty;
+    deviceId = _prefs.getString('deviceId') ?? '';
     autoLoad = _prefs.getBool('autoLoad') ?? true;
     showDemo = _prefs.getBool('showDemo') ?? false;
     demoPreorder = _prefs.getBool('demoPreorder') ?? false;
@@ -170,6 +174,7 @@ class AppState extends ChangeNotifier {
     if (url != serverUrl) {
       _setAccount('', '');
       serverAccounts = false;
+      serverDetails = false;
     }
     serverUrl = url;
     _shared.clear();
@@ -181,9 +186,11 @@ class AppState extends ChangeNotifier {
   Future<int> syncServer() async {
     final server = serverUrl;
     if (server.isEmpty) return 0;
-    final accounts = await serverHasAccounts(server);
+    final info = await serverInfo(server);
     if (server != serverUrl) return 0;
+    final accounts = info.accounts;
     serverAccounts = accounts;
+    serverDetails = info.details;
     if (!accounts || token.isNotEmpty) {
       for (final m in List.of(_own)) {
         try {
@@ -206,6 +213,33 @@ class AppState extends ChangeNotifier {
     return list.length;
   }
 
+  /// Zugang für Preise, Fotos usw. null = kein Server, der das kann.
+  DetailApi? get detailApi {
+    if (serverUrl.isEmpty || !serverDetails) return null;
+    if (deviceId.isEmpty) {
+      final random = Random.secure();
+      deviceId = List.generate(24, (_) => random.nextInt(16).toRadixString(16)).join();
+      _prefs.setString('deviceId', deviceId);
+    }
+    return DetailApi(serverUrl, token: token, device: deviceId);
+  }
+
+  /// Ob Beiträge geteilt werden können (Konto vorhanden oder nicht nötig).
+  bool get canShare => serverDetails && (!serverAccounts || token.isNotEmpty);
+
+  /// Nach dem Anmelden: Favoriten von Gerät und Server zusammenführen.
+  Future<void> _mergeFavorites() async {
+    final api = detailApi;
+    if (api == null || !canShare) return;
+    final remote = await api.favorites();
+    for (final id in favorites.where((f) => !remote.contains(f))) {
+      await api.setFavorite(id, true);
+    }
+    favorites = {...favorites, ...remote};
+    await _prefs.setStringList('favorites', favorites.toList());
+    notifyListeners();
+  }
+
   void _setAccount(String newToken, String email) {
     token = newToken;
     accountEmail = email;
@@ -219,7 +253,12 @@ class AppState extends ChangeNotifier {
     if (server != serverUrl) return;
     _setAccount(result, email.trim());
     notifyListeners();
-    syncQuietly();
+    try {
+      await syncServer();
+      await _mergeFavorites();
+    } catch (e) {
+      logError('Abgleich nach Anmeldung: $e');
+    }
   }
 
   Future<void> signOut() async {
@@ -241,7 +280,8 @@ class AppState extends ChangeNotifier {
   Future<void> startLocalServer() async {
     if (localServer != null) return;
     final dir = await getApplicationSupportDirectory();
-    final server = VendifindServer(File('${dir.path}/server.db'));
+    // Anmeldung als Standard.
+    final server = VendifindServer.withStore(SqliteAccountStore(File('${dir.path}/server.db')));
     await server.start();
     localServer = server;
     localAddresses = await lanAddresses(server.port);
@@ -284,6 +324,12 @@ class AppState extends ChangeNotifier {
     _prefs.setStringList('favorites', favorites.toList());
     _saveOsmFavorites();
     notifyListeners();
+    final api = detailApi;
+    if (api != null && canShare) {
+      unawaited(api
+          .setFavorite(id, favorites.contains(id))
+          .catchError((Object e) => logError('Favorit nicht gesendet: $e')));
+    }
   }
 
   void confirmAdult() {
@@ -468,6 +514,8 @@ class AppState extends ChangeNotifier {
     token = '';
     accountEmail = '';
     serverAccounts = false;
+    serverDetails = false;
+    deviceId = '';
     _shared.clear();
     await _prefs.clear();
     favorites = {};
