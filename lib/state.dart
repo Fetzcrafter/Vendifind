@@ -1,12 +1,18 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:vendifind_server/vendifind_server.dart';
 
+import 'background.dart';
 import 'demo_data.dart';
 import 'models.dart';
+import 'services.dart';
 
 // SHA-256 des Entwicklerpassworts. Nur eine Hürde gegen Zufall, kein echter Schutz.
 const _devHash = 'ddb491064e62e4db1ac161e6cbbbb420aec09f8e3ea8bf9d47d33a2647edcce3';
@@ -50,6 +56,22 @@ class AppState extends ChangeNotifier {
   final List<Machine> _demo = [];
   final Map<String, Machine> _osm = {};
   final List<Machine> _own = [];
+
+  /// Einträge vom Server, nur im Arbeitsspeicher.
+  final Map<String, Machine> _shared = {};
+  String serverUrl = '';
+  bool serverAccounts = false;
+  String token = '';
+  String accountEmail = '';
+  VendifindServer? localServer;
+  List<String> localAddresses = [];
+  bool localServerInBackground = false;
+  /// Kachel -> Zeitpunkt des Ladens.
+  final Map<String, DateTime> _loadedCells = {};
+  bool autoLoad = true;
+  bool showDemo = false;
+  static const maxCached = 4000;
+  static const maxCacheAge = Duration(days: 7);
   Set<String> favorites = {};
   Map<String, int> votes = {};
   Map<String, List<Product>> addedProducts = {};
@@ -89,6 +111,12 @@ class AppState extends ChangeNotifier {
     themeMode = ThemeMode.values.byName(_prefs.getString('theme') ?? 'dark');
     materialYou = _prefs.getBool('materialYou') ?? false;
     reduceAnimations = _prefs.getBool('reduceAnimations') ?? false;
+    serverUrl = _prefs.getString('serverUrl') ?? '';
+    token = _prefs.getString('token') ?? '';
+    accountEmail = _prefs.getString('accountEmail') ?? '';
+    serverAccounts = token.isNotEmpty;
+    autoLoad = _prefs.getBool('autoLoad') ?? true;
+    showDemo = _prefs.getBool('showDemo') ?? false;
     demoPreorder = _prefs.getBool('demoPreorder') ?? false;
     demoAgeProof = _prefs.getBool('demoAgeProof') ?? false;
     devFailures = _prefs.getInt('devFailures') ?? 0;
@@ -112,6 +140,12 @@ class AppState extends ChangeNotifier {
       final machine = Machine.fromJson(m as Map<String, dynamic>);
       _osm[machine.id] = machine;
     }
+    for (final m in jsonDecode(_prefs.getString('osmCache') ?? '[]') as List) {
+      final machine = Machine.fromJson(m as Map<String, dynamic>);
+      _osm[machine.id] = machine;
+    }
+    final cells = jsonDecode(_prefs.getString('osmCells') ?? '{}') as Map<String, dynamic>;
+    cells.forEach((k, v) => _loadedCells[k] = DateTime.fromMillisecondsSinceEpoch(v as int));
   }
 
   void _resetDemo() {
@@ -120,7 +154,112 @@ class AppState extends ChangeNotifier {
       ..addAll(demoMachines(center));
   }
 
-  List<Machine> get all => [..._demo, ..._osm.values, ..._own];
+  List<Machine> get all {
+    final own = {for (final m in _own) m.id};
+    return [
+      if (showDemo) ..._demo,
+      ..._osm.values,
+      ..._own,
+      ..._shared.values.where((m) => !own.contains(m.id)),
+    ];
+  }
+
+  void setServerUrl(String input) {
+    final url = normalizeServerUrl(input);
+    // Die Anmeldung gilt nur für den Server, bei dem sie entstanden ist.
+    if (url != serverUrl) {
+      _setAccount('', '');
+      serverAccounts = false;
+    }
+    serverUrl = url;
+    _shared.clear();
+    _prefs.setString('serverUrl', serverUrl);
+    notifyListeners();
+  }
+
+  /// Schickt eigene Einträge an den Server und holt alle zurück.
+  Future<int> syncServer() async {
+    final server = serverUrl;
+    if (server.isEmpty) return 0;
+    final accounts = await serverHasAccounts(server);
+    if (server != serverUrl) return 0;
+    serverAccounts = accounts;
+    if (!accounts || token.isNotEmpty) {
+      for (final m in List.of(_own)) {
+        try {
+          await uploadMachine(server, m, token);
+        } on ServerError catch (e) {
+          logError('Server: ${e.message}');
+          // Anmeldung abgelaufen oder zu viele Einträge: nicht weiter senden.
+          if (e.status == 401) _setAccount('', '');
+          if (e.status == 401 || e.status == 429) break;
+        }
+      }
+    }
+    final list = await loadServerMachines(server);
+    // Wurde inzwischen ein anderer Server eingetragen, das Ergebnis verwerfen.
+    if (server != serverUrl) return 0;
+    _shared
+      ..clear()
+      ..addEntries(list.map((m) => MapEntry(m.id, m)));
+    notifyListeners();
+    return list.length;
+  }
+
+  void _setAccount(String newToken, String email) {
+    token = newToken;
+    accountEmail = email;
+    _prefs.setString('token', newToken);
+    _prefs.setString('accountEmail', email);
+  }
+
+  Future<void> signIn(String email, String password, {required bool register}) async {
+    final server = serverUrl;
+    final result = await authenticate(server, email.trim(), password, register: register);
+    if (server != serverUrl) return;
+    _setAccount(result, email.trim());
+    notifyListeners();
+    syncQuietly();
+  }
+
+  Future<void> signOut() async {
+    final server = serverUrl, old = token;
+    _setAccount('', '');
+    notifyListeners();
+    try {
+      await endServerSession(server, old);
+    } catch (e) {
+      logError('Abmelden am Server: $e');
+    }
+  }
+
+  /// Abgleich im Hintergrund, Fehler landen nur im Protokoll.
+  void syncQuietly() {
+    unawaited(syncServer().then<void>((_) {}).catchError((Object e) => logError('Server: $e')));
+  }
+
+  Future<void> startLocalServer() async {
+    if (localServer != null) return;
+    final dir = await getApplicationSupportDirectory();
+    final server = VendifindServer(File('${dir.path}/server.db'));
+    await server.start();
+    localServer = server;
+    localAddresses = await lanAddresses(server.port);
+    localServerInBackground = await keepServerAlive(true);
+    setServerUrl('http://127.0.0.1:${server.port}');
+    syncQuietly();
+  }
+
+  Future<void> stopLocalServer() async {
+    final server = localServer;
+    if (server == null) return;
+    localServer = null;
+    localAddresses = [];
+    if (serverUrl == 'http://127.0.0.1:${server.port}') setServerUrl('');
+    await server.stop();
+    await keepServerAlive(false);
+    notifyListeners();
+  }
 
   List<Machine> get visible => applyFilter(all, filter,
       reference: userPosition ?? center, now: DateTime.now(), adult: adult);
@@ -183,6 +322,11 @@ class AppState extends ChangeNotifier {
       reports.remove(machineId);
     } else {
       reports[machineId] = text;
+      final shared = _shared.containsKey(machineId) || _own.any((m) => m.id == machineId);
+      if (serverUrl.isNotEmpty && shared) {
+        unawaited(uploadReport(serverUrl, machineId, text, token)
+            .catchError((Object e) => logError('Meldung nicht gesendet: $e')));
+      }
     }
     _saveJson('reports', reports);
     notifyListeners();
@@ -200,14 +344,40 @@ class AppState extends ChangeNotifier {
     _own.add(m);
     _saveJson('own', _own.map((e) => e.toJson()).toList());
     notifyListeners();
+    if (serverUrl.isNotEmpty) syncQuietly();
   }
 
-  int mergeOsm(List<Machine> machines) {
+  /// Kacheln, die noch nie oder vor zu langer Zeit geladen wurden.
+  List<String> staleCells(List<String> cells, DateTime now) => cells.where((c) {
+        final loaded = _loadedCells[c];
+        return loaded == null || now.difference(loaded) > maxCacheAge;
+      }).toList();
+
+  /// Übernimmt Treffer und merkt sie auf dem Gerät. Wird der Speicher zu voll,
+  /// fliegen die am weitesten von [near] entfernten Einträge raus (nie Favoriten).
+  int storeOsm(List<Machine> machines,
+      {required List<String> cells, required LatLng near, required DateTime now}) {
     var added = 0;
     for (final m in machines) {
       if (!_osm.containsKey(m.id)) added++;
       _osm[m.id] = m;
     }
+    if (machines.length < osmLimit) {
+      for (final c in cells) {
+        _loadedCells[c] = now;
+      }
+    }
+    if (_osm.length > maxCached) {
+      const distance = Distance();
+      final removable = _osm.values.where((m) => !favorites.contains(m.id)).toList()
+        ..sort((a, b) => distance(near, b.position).compareTo(distance(near, a.position)));
+      for (final m in removable.take(_osm.length - maxCached)) {
+        _osm.remove(m.id);
+        _loadedCells.remove(osmCellOf(m.position));
+      }
+    }
+    _saveJson('osmCache', _osm.values.map((m) => m.toJson()).toList());
+    _saveJson('osmCells', _loadedCells.map((k, v) => MapEntry(k, v.millisecondsSinceEpoch)));
     notifyListeners();
     return added;
   }
@@ -218,6 +388,8 @@ class AppState extends ChangeNotifier {
   }
 
   void moveDemoData(LatLng p) {
+    showDemo = true;
+    _prefs.setBool('showDemo', true);
     center = p;
     _prefs.setDouble('lat', p.latitude);
     _prefs.setDouble('lon', p.longitude);
@@ -237,6 +409,10 @@ class AppState extends ChangeNotifier {
         materialYou = value;
       case 'reduceAnimations':
         reduceAnimations = value;
+      case 'autoLoad':
+        autoLoad = value;
+      case 'showDemo':
+        showDemo = value;
       case 'demoPreorder':
         demoPreorder = value;
       case 'demoAgeProof':
@@ -287,6 +463,12 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> clearData() async {
+    await stopLocalServer();
+    serverUrl = '';
+    token = '';
+    accountEmail = '';
+    serverAccounts = false;
+    _shared.clear();
     await _prefs.clear();
     favorites = {};
     votes = {};
@@ -295,6 +477,9 @@ class AppState extends ChangeNotifier {
     confirmations = {};
     _own.clear();
     _osm.clear();
+    _loadedCells.clear();
+    autoLoad = true;
+    showDemo = false;
     adult = false;
     center = defaultCenter;
     themeMode = ThemeMode.dark;
