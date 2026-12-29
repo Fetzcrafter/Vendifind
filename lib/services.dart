@@ -131,22 +131,76 @@ String normalizeServerUrl(String input) {
   return url.replaceAll(RegExp(r'/+$'), '');
 }
 
-Future<void> _post(Uri uri, Object body) async {
-  final response = await http
-      .post(uri,
-          headers: {'Content-Type': 'application/json', 'User-Agent': _userAgent},
-          body: jsonEncode(body))
-      .timeout(const Duration(seconds: 10));
-  if (response.statusCode >= 300) {
-    throw Exception('Server antwortet mit ${response.statusCode}.');
-  }
+/// Antwort des Servers mit Fehlerstatus.
+class ServerError implements Exception {
+  ServerError(this.status, this.message);
+
+  final int status;
+  final String message;
+
+  @override
+  String toString() => message;
 }
 
-Future<void> uploadMachine(String server, Machine m) =>
-    _post(Uri.parse('$server/machines'), m.toJson());
+/// Passwörter gehen nur über HTTPS oder im eigenen Netz raus.
+bool isSafeForPassword(String server) {
+  final uri = Uri.tryParse(server);
+  if (uri == null) return false;
+  if (uri.scheme == 'https') return true;
+  return RegExp(r'^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|'
+          r'172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$')
+      .hasMatch(uri.host);
+}
 
-Future<void> uploadReport(String server, String machineId, String text) =>
-    _post(Uri.parse('$server/machines/${Uri.encodeComponent(machineId)}/reports'), {'text': text});
+Future<Map<String, dynamic>> _post(Uri uri, Object body, [String token = '']) async {
+  final response = await http
+      .post(uri,
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': _userAgent,
+            if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+          },
+          body: jsonEncode(body))
+      .timeout(const Duration(seconds: 20));
+  Map<String, dynamic> data = {};
+  try {
+    data = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+  } catch (_) {}
+  if (response.statusCode >= 300) {
+    throw ServerError(response.statusCode,
+        data['error'] as String? ?? 'Server antwortet mit ${response.statusCode}.');
+  }
+  return data;
+}
+
+/// Ob der Server Konten hat.
+Future<bool> serverHasAccounts(String server) async {
+  final response = await http
+      .get(Uri.parse('$server/health'), headers: {'User-Agent': _userAgent})
+      .timeout(const Duration(seconds: 10));
+  if (response.statusCode != 200) {
+    throw ServerError(response.statusCode, 'Server antwortet mit ${response.statusCode}.');
+  }
+  return (jsonDecode(response.body) as Map<String, dynamic>)['accounts'] == true;
+}
+
+/// Meldet an oder registriert und liefert das Token.
+Future<String> authenticate(String server, String email, String password,
+    {required bool register}) async {
+  final data = await _post(Uri.parse('$server/auth/${register ? 'register' : 'login'}'),
+      {'email': email, 'password': password});
+  return data['token'] as String;
+}
+
+Future<void> endServerSession(String server, String token) =>
+    _post(Uri.parse('$server/auth/logout'), <String, dynamic>{}, token);
+
+Future<void> uploadMachine(String server, Machine m, [String token = '']) =>
+    _post(Uri.parse('$server/machines'), m.toJson(), token);
+
+Future<void> uploadReport(String server, String machineId, String text, [String token = '']) =>
+    _post(Uri.parse('$server/machines/${Uri.encodeComponent(machineId)}/reports'), {'text': text},
+        token);
 
 Future<List<Machine>> loadServerMachines(String server) async {
   final response = await http

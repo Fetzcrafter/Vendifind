@@ -77,6 +77,51 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (state.serverUrl.isNotEmpty) await _sync();
   }
 
+  Future<void> _signIn() async {
+    final state = AppScope.of(context);
+    if (!isSafeForPassword(state.serverUrl)) {
+      showMessage(context, 'Über das Internet nur mit https:// anmelden.');
+      return;
+    }
+    var email = '';
+    var password = '';
+    final register = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Konto auf deinem Server'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+                keyboardType: TextInputType.emailAddress,
+                autocorrect: false,
+                onChanged: (v) => email = v,
+                decoration: const InputDecoration(labelText: 'E-Mail')),
+            TextField(
+                obscureText: true,
+                onChanged: (v) => password = v,
+                decoration: const InputDecoration(
+                    labelText: 'Passwort', helperText: 'Mindestens 10 Zeichen')),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, true), child: const Text('Registrieren')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, false), child: const Text('Anmelden')),
+        ],
+      ),
+    );
+    if (register == null || !mounted) return;
+    try {
+      await state.signIn(email, password, register: register);
+      if (mounted) showMessage(context, 'Angemeldet.');
+    } catch (e) {
+      state.logError(errorText(e));
+      if (mounted) showMessage(context, e is ServerError ? e.message : errorText(e));
+    }
+  }
+
   Future<void> _sync() async {
     final state = AppScope.of(context);
     try {
@@ -163,6 +208,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
             value: state.localServer != null,
             onChanged: _toggleServer,
           ),
+          if (state.serverUrl.isNotEmpty && state.serverAccounts)
+            ListTile(
+              leading: const Icon(Icons.account_circle_outlined),
+              title: Text(state.token.isEmpty ? 'Anmelden oder registrieren' : 'Abmelden'),
+              subtitle: state.token.isEmpty ? null : Text(state.accountEmail),
+              onTap: state.token.isEmpty ? _signIn : state.signOut,
+            ),
           if (state.serverUrl.isNotEmpty)
             ListTile(
               leading: const Icon(Icons.sync),

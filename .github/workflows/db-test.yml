@@ -2,7 +2,7 @@ name: Datenbank testen
 
 on:
   push:
-    paths: ['db/**', '.github/workflows/db-test.yml']
+    paths: ['db/**', 'server/**', '.github/workflows/db-test.yml']
   workflow_dispatch:
 
 permissions:
@@ -30,6 +30,25 @@ jobs:
         run: |
           set -o pipefail
           db/test.sh 2>&1 | tee "$RUNNER_TEMP/db.log"
+      - uses: dart-lang/setup-dart@v1
+
+      - name: Server gegen die Datenbank testen
+        env:
+          VENDIFIND_TEST_DB: postgres://vendifind_server:nur-fuer-den-testlauf@localhost:5432/vf_server
+        run: |
+          set -o pipefail
+          {
+            cd db
+            createdb vf_server
+            for f in platform/selfhosted.sql migrations/*.sql platform/selfhosted_accounts.sql platform/selfhosted_sessions.sql; do
+              psql -X -q -v ON_ERROR_STOP=1 -d vf_server -f "$f"
+            done
+            psql -X -q -v ON_ERROR_STOP=1 -d vf_server -c "alter role vendifind_server password 'nur-fuer-den-testlauf'"
+            cd ../server
+            dart pub get
+            dart test
+          } 2>&1 | tee -a "$RUNNER_TEMP/db.log"
+
       - name: Protokoll im Zweig ci-logs-db ablegen
         if: always()
         run: |

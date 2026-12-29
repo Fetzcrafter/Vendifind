@@ -45,7 +45,9 @@ class _SuggestScreenState extends State<SuggestScreen> {
         context,
         state.serverUrl.isEmpty
             ? 'Gespeichert, nur auf diesem Gerät.'
-            : 'Gespeichert, wird an den Server gesendet.');
+            : state.serverAccounts && state.token.isEmpty
+                ? 'Gespeichert. Zum Teilen im Profil anmelden.'
+                : 'Gespeichert, wird an den Server gesendet.');
     Navigator.pop(context);
   }
 

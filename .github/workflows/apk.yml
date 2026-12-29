@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, 'claude/**', 'codex/**', 'opencode/**']
     # Reine Datenbank-Änderungen brauchen keine neue APK.
-    paths-ignore: ['db/**', '.github/workflows/db-test.yml']
+    paths-ignore: ['db/**', 'server_app/**', '.github/workflows/db-test.yml']
   workflow_dispatch:
 
 permissions:
@@ -42,6 +42,8 @@ jobs:
           flutter --version
           flutter create --platforms=android --org de.fetzcrafter --project-name vendifind .
           rm -f test/widget_test.dart
+          # Die Server-App ist ein eigenes Projekt (server.yml).
+          rm -rf server_app
           python3 ci/prepare_android.py
           mkdir -p "$ANDROID_USER_HOME"
           cp ci/test-signing.keystore "$ANDROID_USER_HOME/debug.keystore"

@@ -59,6 +59,9 @@ class AppState extends ChangeNotifier {
   /// Einträge vom Server, nur im Arbeitsspeicher.
   final Map<String, Machine> _shared = {};
   String serverUrl = '';
+  bool serverAccounts = false;
+  String token = '';
+  String accountEmail = '';
   VendifindServer? localServer;
   List<String> localAddresses = [];
   /// Kachel -> Zeitpunkt des Ladens.
@@ -107,6 +110,9 @@ class AppState extends ChangeNotifier {
     materialYou = _prefs.getBool('materialYou') ?? false;
     reduceAnimations = _prefs.getBool('reduceAnimations') ?? false;
     serverUrl = _prefs.getString('serverUrl') ?? '';
+    token = _prefs.getString('token') ?? '';
+    accountEmail = _prefs.getString('accountEmail') ?? '';
+    serverAccounts = token.isNotEmpty;
     autoLoad = _prefs.getBool('autoLoad') ?? true;
     showDemo = _prefs.getBool('showDemo') ?? false;
     demoPreorder = _prefs.getBool('demoPreorder') ?? false;
@@ -157,7 +163,13 @@ class AppState extends ChangeNotifier {
   }
 
   void setServerUrl(String input) {
-    serverUrl = normalizeServerUrl(input);
+    final url = normalizeServerUrl(input);
+    // Die Anmeldung gilt nur für den Server, bei dem sie entstanden ist.
+    if (url != serverUrl) {
+      _setAccount('', '');
+      serverAccounts = false;
+    }
+    serverUrl = url;
     _shared.clear();
     _prefs.setString('serverUrl', serverUrl);
     notifyListeners();
@@ -167,8 +179,20 @@ class AppState extends ChangeNotifier {
   Future<int> syncServer() async {
     final server = serverUrl;
     if (server.isEmpty) return 0;
-    for (final m in List.of(_own)) {
-      await uploadMachine(server, m);
+    final accounts = await serverHasAccounts(server);
+    if (server != serverUrl) return 0;
+    serverAccounts = accounts;
+    if (!accounts || token.isNotEmpty) {
+      for (final m in List.of(_own)) {
+        try {
+          await uploadMachine(server, m, token);
+        } on ServerError catch (e) {
+          logError('Server: ${e.message}');
+          // Anmeldung abgelaufen oder zu viele Einträge: nicht weiter senden.
+          if (e.status == 401) _setAccount('', '');
+          if (e.status == 401 || e.status == 429) break;
+        }
+      }
     }
     final list = await loadServerMachines(server);
     // Wurde inzwischen ein anderer Server eingetragen, das Ergebnis verwerfen.
@@ -178,6 +202,33 @@ class AppState extends ChangeNotifier {
       ..addEntries(list.map((m) => MapEntry(m.id, m)));
     notifyListeners();
     return list.length;
+  }
+
+  void _setAccount(String newToken, String email) {
+    token = newToken;
+    accountEmail = email;
+    _prefs.setString('token', newToken);
+    _prefs.setString('accountEmail', email);
+  }
+
+  Future<void> signIn(String email, String password, {required bool register}) async {
+    final server = serverUrl;
+    final result = await authenticate(server, email.trim(), password, register: register);
+    if (server != serverUrl) return;
+    _setAccount(result, email.trim());
+    notifyListeners();
+    syncQuietly();
+  }
+
+  Future<void> signOut() async {
+    final server = serverUrl, old = token;
+    _setAccount('', '');
+    notifyListeners();
+    try {
+      await endServerSession(server, old);
+    } catch (e) {
+      logError('Abmelden am Server: $e');
+    }
   }
 
   /// Abgleich im Hintergrund, Fehler landen nur im Protokoll.
@@ -273,7 +324,7 @@ class AppState extends ChangeNotifier {
       reports[machineId] = text;
       final shared = _shared.containsKey(machineId) || _own.any((m) => m.id == machineId);
       if (serverUrl.isNotEmpty && shared) {
-        unawaited(uploadReport(serverUrl, machineId, text)
+        unawaited(uploadReport(serverUrl, machineId, text, token)
             .catchError((Object e) => logError('Meldung nicht gesendet: $e')));
       }
     }
@@ -414,6 +465,9 @@ class AppState extends ChangeNotifier {
   Future<void> clearData() async {
     await stopLocalServer();
     serverUrl = '';
+    token = '';
+    accountEmail = '';
+    serverAccounts = false;
     _shared.clear();
     await _prefs.clear();
     favorites = {};

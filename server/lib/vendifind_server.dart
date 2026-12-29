@@ -1,12 +1,19 @@
-/// Test-Server für Vendifind. Nur dart:io, läuft deshalb auf PC und in der App.
+/// Server für Vendifind. Läuft auf PC und in der App.
 ///
-/// Es gibt noch keine Anmeldung: nur im eigenen Netz betreiben.
+/// Mit [JsonStore] ohne Anmeldung (nur im eigenen Netz betreiben), mit einer
+/// [AccountStore]-Ablage (PostgreSQL) mit Konten. Verschlüsselt selbst nicht.
 library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
-const serverVersion = '0.1.0';
+import 'security.dart';
+import 'store.dart';
+
+export 'store.dart';
+
+const serverVersion = '0.2.0';
 
 /// Muss zu den Kategorien der App passen (wird dort getestet).
 const categories = {
@@ -14,22 +21,24 @@ const categories = {
 };
 
 const _maxBody = 16 * 1024;
-const _maxMachines = 10000;
-const _maxReports = 10000;
 
 class VendifindServer {
-  VendifindServer(this.dataFile);
+  VendifindServer(File dataFile) : store = JsonStore(dataFile);
+  VendifindServer.withStore(this.store);
 
-  final File dataFile;
+  final Store store;
   HttpServer? _http;
-  final Map<String, Map<String, dynamic>> _machines = {};
-  final List<Map<String, dynamic>> _reports = [];
+
+  final _loginsByEmail = RateLimit(5, const Duration(minutes: 1));
+  final _loginsByAddress = RateLimit(30, const Duration(minutes: 10));
+  final _registrations = RateLimit(10, const Duration(hours: 1));
+  final _writes = RateLimit(120, const Duration(hours: 1));
+  // Gleiche Rechenzeit, auch wenn es die Adresse nicht gibt.
+  late final String _dummyHash = hashPassword(newToken());
 
   int get port => _http!.port;
-  int get machineCount => _machines.length;
 
   Future<void> start({Object? address, int port = 8080}) async {
-    _load();
     final http = await HttpServer.bind(address ?? InternetAddress.anyIPv4, port);
     http.listen(_handle);
     _http = http;
@@ -38,28 +47,7 @@ class VendifindServer {
   Future<void> stop() async {
     await _http?.close(force: true);
     _http = null;
-  }
-
-  void _load() {
-    if (!dataFile.existsSync()) return;
-    // Eine kaputte Datei nicht überschreiben, sondern beim Start scheitern.
-    final data = jsonDecode(dataFile.readAsStringSync()) as Map<String, dynamic>;
-    _machines.clear();
-    for (final m in data['machines'] as List) {
-      _machines[(m as Map<String, dynamic>)['id'] as String] = m;
-    }
-    _reports
-      ..clear()
-      ..addAll((data['reports'] as List).cast<Map<String, dynamic>>());
-  }
-
-  void _save() {
-    dataFile.parent.createSync(recursive: true);
-    final tmp = File('${dataFile.path}.tmp');
-    tmp.writeAsStringSync(
-        jsonEncode({'machines': _machines.values.toList(), 'reports': _reports}),
-        flush: true);
-    tmp.renameSync(dataFile.path);
+    await store.close();
   }
 
   Future<void> _handle(HttpRequest request) async {
@@ -67,20 +55,26 @@ class VendifindServer {
       final path = request.uri.pathSegments;
       final method = request.method;
       if (method == 'GET' && path.length == 1 && path[0] == 'health') {
-        await _send(request, 200, {'app': 'vendifind', 'version': serverVersion});
+        await _send(request, 200,
+            {'app': 'vendifind', 'version': serverVersion, 'accounts': store is AccountStore});
       } else if (method == 'GET' && path.length == 1 && path[0] == 'machines') {
-        await _send(request, 200, {'machines': _list(request.uri.queryParameters)});
+        final list = await store.list(_box(request.uri.queryParameters));
+        await _send(request, 200, {'machines': list});
       } else if (method == 'POST' && path.length == 1 && path[0] == 'machines') {
-        await _add(request, await _body(request));
+        final user = await _user(request);
+        await _add(request, await _body(request), user);
       } else if (method == 'POST' &&
           path.length == 3 &&
           path[0] == 'machines' &&
           path[2] == 'reports') {
-        await _report(request, path[1], await _body(request));
+        final user = await _user(request);
+        await _report(request, path[1], await _body(request), user);
+      } else if (method == 'POST' && path.length == 2 && path[0] == 'auth') {
+        await _auth(request, path[1]);
       } else {
         await _send(request, 404, {'error': 'Unbekannte Adresse.'});
       }
-    } on _Rejected catch (e) {
+    } on Rejected catch (e) {
       await _send(request, e.status, {'error': e.message});
     } catch (e) {
       stderr.writeln('Fehler: $e');
@@ -88,33 +82,84 @@ class VendifindServer {
     }
   }
 
-  List<Map<String, dynamic>> _list(Map<String, String> query) {
+  List<double>? _box(Map<String, String> query) {
     final box = [for (final k in ['south', 'west', 'north', 'east']) query[k]];
-    if (box.every((v) => v == null)) return _machines.values.toList();
+    if (box.every((v) => v == null)) return null;
     final n = [for (final v in box) double.tryParse(v ?? '')];
-    if (n.contains(null)) throw _Rejected(400, 'Ausschnitt unvollständig.');
-    return _machines.values.where((m) {
-      final lat = m['lat'] as num, lon = m['lon'] as num;
-      return lat >= n[0]! && lon >= n[1]! && lat <= n[2]! && lon <= n[3]!;
-    }).toList();
+    if (n.any((v) => v == null || !v.isFinite)) throw Rejected(400, 'Ausschnitt unvollständig.');
+    return n.cast<double>();
   }
 
-  /// Gleiche id zweimal senden legt nichts doppelt an.
-  Future<void> _add(HttpRequest request, Map<String, dynamic> body) async {
+  String? _token(HttpRequest request) {
+    final header = request.headers.value('authorization') ?? '';
+    return header.startsWith('Bearer ') ? header.substring(7) : null;
+  }
+
+  /// Angemeldeter Benutzer; ohne Konten immer null, mit Konten Pflicht.
+  Future<String?> _user(HttpRequest request) async {
+    final accounts = store;
+    if (accounts is! AccountStore) return null;
+    final token = _token(request);
+    final user = token == null ? null : await accounts.sessionUser(tokenHash(token));
+    if (user == null) throw Rejected(401, 'Bitte anmelden.');
+    if (!_writes.allow(user)) throw Rejected(429, 'Zu viele Einträge, bitte später.');
+    return user;
+  }
+
+  Future<void> _auth(HttpRequest request, String action) async {
+    final accounts = store;
+    if (accounts is! AccountStore) throw Rejected(404, 'Dieser Server hat keine Konten.');
+    final body = await _body(request);
+    if (action == 'logout') {
+      final token = _token(request);
+      if (token != null) await accounts.endSession(tokenHash(token));
+      return _send(request, 200, {'ok': true});
+    }
+    if (action != 'login' && action != 'register') throw Rejected(404, 'Unbekannte Adresse.');
+
+    final email = _text(body, 'email', 254).toLowerCase();
+    final password = body['password'];
+    if (!RegExp(r'^[^@\s]+@[^@\s]+$').hasMatch(email)) {
+      throw Rejected(400, 'Bitte eine E-Mail-Adresse angeben.');
+    }
+    if (password is! String || password.length < 10 || password.length > 128) {
+      throw Rejected(400, 'Passwort: 10 bis 128 Zeichen.');
+    }
+    final address = request.connectionInfo?.remoteAddress.address ?? '';
+
+    String user;
+    if (action == 'register') {
+      if (!_registrations.allow(address)) throw Rejected(429, 'Zu viele Registrierungen.');
+      final hash = await Isolate.run(() => hashPassword(password));
+      final id = await accounts.register(email, hash);
+      if (id == null) throw Rejected(409, 'Diese Adresse ist schon registriert.');
+      user = id;
+    } else {
+      if (!_loginsByEmail.allow(email) || !_loginsByAddress.allow(address)) {
+        throw Rejected(429, 'Zu viele Versuche, bitte kurz warten.');
+      }
+      final found = await accounts.credentials(email);
+      final stored = found?.$2 ?? _dummyHash;
+      final ok = await Isolate.run(() => verifyPassword(password, stored));
+      if (found == null || !ok) throw Rejected(401, 'E-Mail oder Passwort falsch.');
+      user = found.$1;
+    }
+    final token = newToken();
+    await accounts.startSession(user, tokenHash(token));
+    await _send(request, action == 'register' ? 201 : 200, {'token': token});
+  }
+
+  Future<void> _add(HttpRequest request, Map<String, dynamic> body, String? user) async {
     final id = body['id'];
     if (id is! String || !RegExp(r'^[A-Za-z0-9_-]{1,60}$').hasMatch(id)) {
-      throw _Rejected(400, 'id fehlt oder ist ungültig.');
+      throw Rejected(400, 'id fehlt oder ist ungültig.');
     }
-    final existing = _machines[id];
-    if (existing != null) return _send(request, 200, existing);
-    if (_machines.length >= _maxMachines) throw _Rejected(507, 'Server ist voll.');
-
     final name = _text(body, 'name', 60);
-    if (name.isEmpty) throw _Rejected(400, 'name fehlt.');
+    if (name.isEmpty) throw Rejected(400, 'name fehlt.');
     final category = body['category'];
-    if (!categories.contains(category)) throw _Rejected(400, 'Unbekannte Kategorie.');
+    if (!categories.contains(category)) throw Rejected(400, 'Unbekannte Kategorie.');
     final hours = _text(body, 'hours', 100);
-    final machine = <String, dynamic>{
+    final (machine, created) = await store.add({
       'id': id,
       'name': name,
       'category': category,
@@ -124,32 +169,28 @@ class VendifindServer {
       'description': _text(body, 'description', 300),
       'hours': hours.isEmpty ? null : hours,
       'verified': false,
-    };
-    _machines[id] = machine;
-    _save();
-    await _send(request, 201, machine);
+    }, user);
+    await _send(request, created ? 201 : 200, machine);
   }
 
-  Future<void> _report(HttpRequest request, String id, Map<String, dynamic> body) async {
-    if (!_machines.containsKey(id)) throw _Rejected(404, 'Automat unbekannt.');
+  Future<void> _report(
+      HttpRequest request, String id, Map<String, dynamic> body, String? user) async {
     final text = _text(body, 'text', 300);
-    if (text.isEmpty) throw _Rejected(400, 'text fehlt.');
-    if (_reports.length >= _maxReports) throw _Rejected(507, 'Server ist voll.');
-    _reports.add({'machine': id, 'text': text, 'at': DateTime.now().toUtc().toIso8601String()});
-    _save();
+    if (text.isEmpty) throw Rejected(400, 'text fehlt.');
+    if (!await store.report(id, text, user)) throw Rejected(404, 'Automat unbekannt.');
     await _send(request, 201, {'ok': true});
   }
 
   String _text(Map<String, dynamic> body, String key, int max) {
     final value = body[key] ?? '';
-    if (value is! String || value.length > max) throw _Rejected(400, '$key ist ungültig.');
+    if (value is! String || value.length > max) throw Rejected(400, '$key ist ungültig.');
     return value.trim();
   }
 
   double _coordinate(Map<String, dynamic> body, String key, num limit) {
     final value = body[key];
     if (value is! num || !value.isFinite || value.abs() > limit) {
-      throw _Rejected(400, '$key ist ungültig.');
+      throw Rejected(400, '$key ist ungültig.');
     }
     return value.toDouble();
   }
@@ -157,7 +198,7 @@ class VendifindServer {
   Future<Map<String, dynamic>> _body(HttpRequest request) async {
     // Nur JSON, damit fremde Webseiten nichts per Formular einschleusen können.
     if (request.headers.contentType?.mimeType != 'application/json') {
-      throw _Rejected(415, 'Bitte JSON senden.');
+      throw Rejected(415, 'Bitte JSON senden.');
     }
     final bytes = <int>[];
     var size = 0;
@@ -166,11 +207,11 @@ class VendifindServer {
       size += chunk.length;
       if (size <= _maxBody) bytes.addAll(chunk);
     }
-    if (size > _maxBody) throw _Rejected(413, 'Anfrage zu groß.');
+    if (size > _maxBody) throw Rejected(413, 'Anfrage zu groß.');
     try {
       return jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
     } catch (_) {
-      throw _Rejected(400, 'Kein gültiges JSON.');
+      throw Rejected(400, 'Kein gültiges JSON.');
     }
   }
 
@@ -181,11 +222,4 @@ class VendifindServer {
       ..write(jsonEncode(body));
     await request.response.close();
   }
-}
-
-class _Rejected implements Exception {
-  _Rejected(this.status, this.message);
-
-  final int status;
-  final String message;
 }
