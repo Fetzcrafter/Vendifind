@@ -113,6 +113,6 @@ void main() {
       await tester.tap(find.widgetWithText(NavigationDestination, label));
       await tester.pump(const Duration(milliseconds: 500));
     }
-    expect(find.text('Testversion ohne Konto'), findsOneWidget);
+    expect(find.text('Testversion'), findsOneWidget);
   });
 }
