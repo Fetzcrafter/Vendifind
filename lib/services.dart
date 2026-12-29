@@ -290,6 +290,8 @@ class DetailApi {
       _send('POST', 'favorites', json: {'id': machine, 'on': on});
   Future<void> addPhoto(String machine, List<int> jpeg) =>
       _send('POST', 'machines/$machine/photos', jpeg: jpeg);
+  Future<void> votePhoto(int id, int value) =>
+      _send('POST', 'photos/$id/vote', json: {'value': value});
   Future<void> reportPhoto(int id) =>
       _send('POST', 'photos/$id/reports', json: <String, dynamic>{});
   Future<void> deletePhoto(int id) => _send('DELETE', 'photos/$id');

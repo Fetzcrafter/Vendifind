@@ -232,6 +232,11 @@ class VendifindServer {
       final value = (await _body(request))['value'];
       if (value != 1 && value != 0 && value != -1) throw Rejected(400, 'value ist ungültig.');
       if (!d.vote(number, voter, value as int)) throw Rejected(404, 'Produkt unbekannt.');
+    } else if (post && path.length == 3 && path[0] == 'photos' && path[2] == 'vote') {
+      final voter = await _requireVoter(request);
+      final value = (await _body(request))['value'];
+      if (value != 1 && value != 0 && value != -1) throw Rejected(400, 'value ist ungültig.');
+      if (!d.votePhoto(number, voter, value as int)) throw Rejected(404, 'Foto unbekannt.');
     } else if (get && path.length == 2 && path[0] == 'photos') {
       final data = d.photo(number);
       if (data == null) throw Rejected(404, 'Foto unbekannt.');

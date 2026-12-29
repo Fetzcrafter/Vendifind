@@ -33,6 +33,7 @@ nur bei Anfragen vom selben Rechner.
 | `POST /machines/{id}/reports` | `{text}` |
 | `POST /auth/register`, `/auth/login` | `{email, password}` → `{token}` |
 | `POST /auth/logout` | `{}` |
+| `POST /photos/{id}/vote` | `{value: 1, -1 oder 0}` |
 | `POST /auth/password` | `{password, newPassword}` → neues `{token}`, andere Geräte werden abgemeldet |
 | `POST /auth/delete` | `{password}` löscht das Konto |
 

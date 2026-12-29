@@ -108,6 +108,19 @@ void main() {
     final photo = ((await b.details('osm-1'))['photos'] as List).single['id'] as int;
     final loaded = await http.get(Uri.parse(b.photoUrl(photo)));
     expect(loaded.bodyBytes, cleanJpeg(Uint8List.fromList(_jpeg)));
+    await b.votePhoto(photo, 1);
+    await b.votePhoto(photo, 1);
+    var shown = ((await a.details('osm-1'))['photos'] as List).single;
+    expect([shown['up'], shown['down'], shown['vote']], [1, 0, 0]);
+    await a.addPhoto('osm-1', _jpeg);
+    // Besser bewertet steht vorn, auch wenn das andere neuer ist.
+    expect((((await a.details('osm-1'))['photos'] as List).first as Map)['id'], photo);
+    await b.votePhoto(photo, -1);
+    shown = ((await b.details('osm-1'))['photos'] as List).last;
+    expect([shown['id'], shown['down'], shown['vote']], [photo, 1, -1]);
+    await a.deletePhoto(
+        ((await a.details('osm-1'))['photos'] as List).first['id'] as int);
+    await expectLater(b.votePhoto(9999, 1), throwsA(isA<ServerError>()));
     await expectLater(b.deletePhoto(photo), throwsA(isA<ServerError>()));
     await b.reportPhoto(photo);
     expect((await b.details('osm-1'))['photos'], isEmpty);

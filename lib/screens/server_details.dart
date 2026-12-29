@@ -143,6 +143,18 @@ class _ServerDetailsState extends State<ServerDetails> {
       );
     }
 
+    Widget photoVote(Map<String, dynamic> p, int value, IconData on, IconData off, String key) {
+      final mine = p['vote'] == value;
+      return TextButton.icon(
+        style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            minimumSize: const Size(56, 40)),
+        onPressed: () => _run(() => widget.api.votePhoto(p['id'] as int, mine ? 0 : value)),
+        icon: Icon(mine ? on : off, size: 18),
+        label: Text('${p[key] ?? 0}'),
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -181,18 +193,32 @@ class _ServerDetailsState extends State<ServerDetails> {
           runSpacing: 8,
           children: [
             for (final p in photos)
-              InkWell(
-                onTap: () => _showPhoto(p['id'] as int, p['mine'] as bool),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: Image.network(
-                    widget.api.photoUrl(p['id'] as int),
-                    headers: widget.api.headers,
-                    width: 100,
-                    height: 100,
-                    cacheWidth: 300,
-                    fit: BoxFit.cover,
-                  ),
+              SizedBox(
+                width: 140,
+                child: Column(
+                  children: [
+                    InkWell(
+                      onTap: () => _showPhoto(p['id'] as int, p['mine'] as bool),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: Image.network(
+                          widget.api.photoUrl(p['id'] as int),
+                          headers: widget.api.headers,
+                          width: 140,
+                          height: 140,
+                          cacheWidth: 420,
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        photoVote(p, 1, Icons.thumb_up, Icons.thumb_up_outlined, 'up'),
+                        photoVote(p, -1, Icons.thumb_down, Icons.thumb_down_outlined, 'down'),
+                      ],
+                    ),
+                  ],
                 ),
               ),
           ],

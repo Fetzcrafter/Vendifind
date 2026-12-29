@@ -62,6 +62,9 @@ abstract class DetailStore {
   Uint8List? photo(int id);
   bool reportPhoto(int id, String voter);
 
+  /// false, wenn es das Foto nicht gibt. [value] 0 nimmt die Stimme zurück.
+  bool votePhoto(int id, String voter, int value);
+
   /// Nur eigene Fotos.
   bool deletePhoto(int id, String voter);
 }
@@ -113,6 +116,9 @@ class SqliteStore extends Store implements DetailStore {
         id integer primary key autoincrement, machine_id text not null,
         created_by text not null, data blob not null);
       create index if not exists photos_machine on photos (machine_id);
+      create table if not exists photo_votes (
+        photo_id integer not null references photos on delete cascade,
+        voter text not null, value integer not null, primary key (photo_id, voter));
       create table if not exists photo_reports (
         photo_id integer not null references photos on delete cascade,
         voter text not null, primary key (photo_id, voter));
@@ -193,11 +199,16 @@ class SqliteStore extends Store implements DetailStore {
         'select count(*) as n, max(at) as last, max(voter = ?) as mine '
         'from confirmations where machine_id = ?',
         [voter, machine]).first;
-    // Wer ein Foto gemeldet hat, sieht es nicht mehr.
+    // Wer ein Foto gemeldet hat, sieht es nicht mehr. Die am besten bewerteten zuerst.
     final photos = _db.select('''
-      select id, created_by = ? as mine from photos p where machine_id = ?
+      select id, created_by = ? as mine,
+        (select count(*) from photo_votes v where v.photo_id = p.id and v.value = 1) as up,
+        (select count(*) from photo_votes v where v.photo_id = p.id and v.value = -1) as down,
+        coalesce((select value from photo_votes v where v.photo_id = p.id and v.voter = ?), 0)
+          as vote
+      from photos p where machine_id = ?
         and not exists (select 1 from photo_reports r where r.photo_id = p.id and r.voter = ?)
-      order by id desc limit 30''', [voter, machine, voter]);
+      order by up - down desc, id desc limit 30''', [voter, voter, machine, voter]);
     return {
       'products': [
         for (final p in products)
@@ -216,7 +227,14 @@ class SqliteStore extends Store implements DetailStore {
         'mine': confirmed['mine'] == 1,
       },
       'photos': [
-        for (final p in photos) {'id': p['id'], 'mine': p['mine'] == 1}
+        for (final p in photos)
+          {
+            'id': p['id'],
+            'mine': p['mine'] == 1,
+            'up': p['up'],
+            'down': p['down'],
+            'vote': p['vote'],
+          }
       ],
     };
   }
@@ -280,6 +298,18 @@ class SqliteStore extends Store implements DetailStore {
   bool reportPhoto(int id, String voter) {
     if (photo(id) == null) return false;
     _db.execute('insert or ignore into photo_reports values (?, ?)', [id, voter]);
+    return true;
+  }
+
+  @override
+  bool votePhoto(int id, String voter, int value) {
+    if (_db.select('select 1 from photos where id = ?', [id]).isEmpty) return false;
+    if (value == 0) {
+      _db.execute('delete from photo_votes where photo_id = ? and voter = ?', [id, voter]);
+    } else {
+      _room('photo_votes');
+      _db.execute('insert or replace into photo_votes values (?, ?, ?)', [id, voter, value]);
+    }
     return true;
   }
 
@@ -353,6 +383,7 @@ class SqliteAccountStore extends SqliteStore implements AccountStore {
         'delete from votes where voter = ?',
         'delete from confirmations where voter = ?',
         'delete from photo_reports where voter = ?',
+        'delete from photo_votes where voter = ?',
         'delete from photos where created_by = ?',
         "update products set created_by = '' where created_by = ?",
         'update machines set created_by = null where created_by = ?',
