@@ -11,10 +11,12 @@ import 'dart:typed_data';
 
 import 'photo.dart';
 import 'security.dart';
+import 'shop.dart';
 import 'store.dart';
 
 export 'network.dart';
 export 'photo.dart';
+export 'shop.dart';
 export 'store.dart';
 
 const serverVersion = '0.4.0';
@@ -51,6 +53,9 @@ class VendifindServer {
 
   final Store store;
   HttpServer? _http;
+
+  /// Kaufen am Automaten; null = abgeschaltet.
+  Shop? shop;
 
   final _loginsByEmail = RateLimit(5, const Duration(minutes: 1));
   final _loginsByAddress = RateLimit(30, const Duration(minutes: 10));
@@ -99,6 +104,7 @@ class VendifindServer {
           'version': serverVersion,
           'accounts': store is AccountStore,
           'details': store is DetailStore,
+          'shop': shop != null,
         });
       } else if (method == 'GET' && path.length == 1 && path[0] == 'machines') {
         final list = await store.list(_box(request.uri.queryParameters));
@@ -114,6 +120,8 @@ class VendifindServer {
         await _report(request, path[1], await _body(request), user);
       } else if (method == 'POST' && path.length == 2 && path[0] == 'auth') {
         await _auth(request, path[1]);
+      } else if (shop != null && path.isNotEmpty && path[0] == 'shop') {
+        await _shop(request, shop!, method, path);
       } else if (!await _details(request, method, path)) {
         await _send(request, 404, {'error': 'Unbekannte Adresse.'});
       }
@@ -258,6 +266,38 @@ class VendifindServer {
     }
     await _send(request, 200, {'ok': true});
     return true;
+  }
+
+  Future<void> _shop(HttpRequest request, Shop shop, String method, List<String> path) async {
+    final get = method == 'GET', post = method == 'POST';
+    if (get && path.length == 2 && path[1] == 'me') {
+      final voter = await _requireVoter(request);
+      return _send(request, 200,
+          {'points': shop.points(voter), 'orders': await shop.orders(voter)});
+    }
+    if (get && path.length == 3 && path[2] == 'offers') {
+      return _send(request, 200, {'offers': await shop.offers(path[1])});
+    }
+    if (post && path.length == 3 && path[2] == 'orders') {
+      final voter = await _requireVoter(request);
+      final body = await _body(request);
+      final order = await shop.reserve(voter, path[1], _text(body, 'offer', 40),
+          redeem: body['redeem'] == true);
+      return _send(request, 201, order.toJson());
+    }
+    final id = path.length == 4 && path[1] == 'orders' ? int.tryParse(path[2]) : null;
+    if (post && id != null) {
+      final voter = await _requireVoter(request);
+      final body = await _body(request);
+      final order = switch (path[3]) {
+        'pay' => await shop.pay(voter, id),
+        'collect' => await shop.collect(voter, id, _text(body, 'code', 10)),
+        'cancel' => await shop.cancel(voter, id),
+        _ => throw Rejected(404, 'Unbekannte Adresse.'),
+      };
+      return _send(request, 200, order.toJson());
+    }
+    await _send(request, 404, {'error': 'Unbekannte Adresse.'});
   }
 
   Future<void> _auth(HttpRequest request, String action) async {

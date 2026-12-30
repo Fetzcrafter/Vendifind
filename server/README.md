@@ -10,7 +10,7 @@ Zwei Betriebsarten:
 - oder in der App: Profil → Server → „Server auf diesem Handy starten“
 - oder als eigene Android-App `vendifind-server-….apk` (Quelle: `../server_app`), dort auch mit Test-Konten
 
-Optionen: `--port 8080 --host 0.0.0.0 --data vendifind-daten.db --accounts`
+Optionen: `--port 8080 --host 0.0.0.0 --data vendifind-daten.db --accounts` `--simulator` schaltet den Testautomaten ein.
 
 ## PostgreSQL
 1. PostgreSQL und PostGIS installieren, Datenbank `vendifind` anlegen.
@@ -36,5 +36,19 @@ nur bei Anfragen vom selben Rechner.
 | `POST /photos/{id}/vote` | `{value: 1, -1 oder 0}` |
 | `POST /auth/password` | `{password, newPassword}` → neues `{token}`, andere Geräte werden abgemeldet |
 | `POST /auth/delete` | `{password}` löscht das Konto |
+
+### Testautomat (`--simulator`, in den Test-APKs immer an)
+Gespielter Automat `testautomat`: kein Geld, keine Hardware. Bestellungen und Punkte gehen beim
+Neustart verloren. Echte Anbieter (z. B. Nayax) werden als `MachineLink` in `lib/shop.dart`
+angebunden. Ware mit Altersgrenze wird abgelehnt, solange es keinen Altersnachweis gibt.
+
+| Anfrage | Zweck |
+|---|---|
+| `GET /shop/testautomat/offers` | Angebote und Bestand |
+| `POST /shop/testautomat/orders` | `{offer, redeem?}` reservieren (10 Minuten) |
+| `POST /shop/orders/{id}/pay` | bezahlen, liefert den Abholcode (24 Stunden gültig) |
+| `POST /shop/orders/{id}/collect` | `{code}` ausgeben; klappt es nicht, wird erstattet |
+| `POST /shop/orders/{id}/cancel` | stornieren |
+| `GET /shop/me` | eigene Punkte und Bestellungen |
 
 Mit Konten brauchen Eintragen und Melden `Authorization: Bearer <token>`.

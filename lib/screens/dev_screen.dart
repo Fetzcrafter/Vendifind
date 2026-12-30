@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../state.dart';
 import '../widgets.dart';
 import 'demo_screens.dart';
+import 'test_machine_screen.dart';
 import 'vision_screen.dart';
 
 class DevPasswordDialog extends StatefulWidget {
@@ -98,6 +99,13 @@ class DevScreen extends StatelessWidget {
               onTap: () => Navigator.push(
                   context, MaterialPageRoute<void>(builder: (_) => const VisionScreen())),
             ),
+          ListTile(
+            title: const Text('Testautomat (Simulator)'),
+            subtitle: const Text('Reservieren, bezahlen, abholen, Punkte – ohne echtes Geld'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.push(
+                context, MaterialPageRoute<void>(builder: (_) => const TestMachineScreen())),
+          ),
           const Divider(),
           SwitchListTile(
             title: const Text('Debug-Anzeige auf der Karte'),
