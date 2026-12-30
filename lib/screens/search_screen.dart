@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../design.dart';
 import '../services.dart';
 import '../state.dart';
 import '../widgets.dart';
@@ -75,6 +76,7 @@ class _SearchScreenState extends State<SearchScreen> {
               ),
             ),
           ),
+          LoadingBar(busy: _busy),
           const SizedBox(height: 16),
           const CategoryChips(),
           SwitchListTile(

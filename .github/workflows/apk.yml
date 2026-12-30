@@ -2,7 +2,9 @@ name: Test-APK bauen
 
 on:
   push:
-    branches: [main, 'claude/**']
+    branches: [main, 'claude/**', 'codex/**', 'opencode/**']
+    # Reine Datenbank-Änderungen brauchen keine neue APK.
+    paths-ignore: ['db/**', 'server_app/**', '.github/workflows/db-test.yml']
   workflow_dispatch:
 
 permissions:
@@ -25,7 +27,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - uses: subosito/flutter-action@v2
         with:
@@ -40,10 +42,13 @@ jobs:
           flutter --version
           flutter create --platforms=android --org de.fetzcrafter --project-name vendifind .
           rm -f test/widget_test.dart
+          # Die Server-App ist ein eigenes Projekt (server.yml).
+          rm -rf server_app
           python3 ci/prepare_android.py
           mkdir -p "$ANDROID_USER_HOME"
           cp ci/test-signing.keystore "$ANDROID_USER_HOME/debug.keystore"
           flutter pub get
+          (cd server && dart pub get)
           flutter analyze --no-fatal-infos --no-fatal-warnings
           flutter test
           flutter build apk --release --build-name="$VERSION" \
@@ -60,7 +65,7 @@ jobs:
         run: |
           gh release create "test-$VERSION" "vendifind-$VERSION.apk" \
             --target "$GITHUB_SHA" --prerelease --title "Testversion $VERSION" \
-            --notes "Test-APK. Beispieldaten sind erfunden. Alle Eingaben bleiben auf dem Gerät."
+            --notes "Test-APK. Beispieldaten sind erfunden. Eingaben bleiben auf dem Gerät, außer du verbindest einen eigenen Server."
 
       - name: Protokoll im Zweig ci-logs ablegen
         if: always()

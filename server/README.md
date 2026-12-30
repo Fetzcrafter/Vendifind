@@ -1,0 +1,40 @@
+# Vendifind-Server
+
+Zwei Betriebsarten:
+- **Eingebaute Datenbank (SQLite):** nichts zu installieren, eine Datei. Konten mit `--accounts`.
+- **PostgreSQL + PostGIS** (für den Dauerbetrieb): Konten mit E-Mail und Passwort, Schema aus `../db`.
+
+## Starten
+- Archiv aus dem Release `server-test-…` entpacken und `bundle/bin/server` starten (Windows, Linux)
+- oder mit Dart: `dart pub get && dart run bin/server.dart`
+- oder in der App: Profil → Server → „Server auf diesem Handy starten“
+- oder als eigene Android-App `vendifind-server-….apk` (Quelle: `../server_app`), dort auch mit Test-Konten
+
+Optionen: `--port 8080 --host 0.0.0.0 --data vendifind-daten.db --accounts`
+
+## PostgreSQL
+1. PostgreSQL und PostGIS installieren, Datenbank `vendifind` anlegen.
+2. Als Datenbank-Administrator in `db/` ausführen: `platform/selfhosted.sql`, alle `migrations/*.sql`,
+   `platform/selfhosted_accounts.sql`, `platform/selfhosted_sessions.sql`.
+3. Der Rolle `vendifind_server` auf dem Server ein Passwort geben (nie ins Repo).
+4. `VENDIFIND_DB=postgres://vendifind_server@localhost/vendifind` und `PGPASSWORD` setzen, Server starten.
+
+**Aus dem Internet nur über HTTPS:** einen Reverse-Proxy davorstellen (z. B. Caddy mit deinem
+DynDNS-Namen) und den Server mit `--host 127.0.0.1` starten. Der Proxy muss `X-Forwarded-For`
+setzen (Caddy tut das von selbst), damit die Grenzen je Nutzer gelten. Ausgewertet wird der Wert
+nur bei Anfragen vom selben Rechner.
+
+## Schnittstelle
+| Anfrage | Zweck |
+|---|---|
+| `GET /health` | läuft der Server? |
+| `GET /machines?south=&west=&north=&east=` | Einträge (Ausschnitt optional) |
+| `POST /machines` | `{id, name, category, lat, lon, description?, hours?}` |
+| `POST /machines/{id}/reports` | `{text}` |
+| `POST /auth/register`, `/auth/login` | `{email, password}` → `{token}` |
+| `POST /auth/logout` | `{}` |
+| `POST /photos/{id}/vote` | `{value: 1, -1 oder 0}` |
+| `POST /auth/password` | `{password, newPassword}` → neues `{token}`, andere Geräte werden abgemeldet |
+| `POST /auth/delete` | `{password}` löscht das Konto |
+
+Mit Konten brauchen Eintragen und Melden `Authorization: Bearer <token>`.
