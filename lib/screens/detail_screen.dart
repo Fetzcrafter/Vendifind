@@ -7,6 +7,7 @@ import '../state.dart';
 import '../widgets.dart';
 import 'demo_screens.dart';
 import 'server_details.dart';
+import 'vision_screen.dart';
 
 Future<void> openMachine(BuildContext context, Machine m) async {
   if (m.category.adult && !await ensureAdult(context)) return;
@@ -190,8 +191,15 @@ class DetailScreen extends StatelessWidget {
             const Text('Unbekannt')
           else
             Wrap(spacing: 8, children: [for (final p in machine.payments) Chip(label: Text(p))]),
+          if (state.demoPreorder || state.demoVision) title('Demo'),
+          if (state.demoVision)
+            FilledButton.tonalIcon(
+              onPressed: () => Navigator.push(
+                  context, MaterialPageRoute<void>(builder: (_) => const VisionScreen())),
+              icon: const Icon(Icons.redeem),
+              label: const Text('Überraschungstüten (Demo)'),
+            ),
           if (state.demoPreorder) ...[
-            title('Demo'),
             FilledButton.tonalIcon(
               onPressed: () => Navigator.push(context,
                   MaterialPageRoute<void>(builder: (_) => PreorderDemo(machine: machine))),

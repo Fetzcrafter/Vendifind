@@ -93,6 +93,7 @@ class AppState extends ChangeNotifier {
   bool devUnlocked = false;
   bool demoPreorder = false;
   bool demoAgeProof = false;
+  bool demoVision = false;
   bool debugOverlay = false;
   bool performanceOverlay = false;
   int devFailures = 0;
@@ -123,6 +124,7 @@ class AppState extends ChangeNotifier {
     showDemo = _prefs.getBool('showDemo') ?? false;
     demoPreorder = _prefs.getBool('demoPreorder') ?? false;
     demoAgeProof = _prefs.getBool('demoAgeProof') ?? false;
+    demoVision = _prefs.getBool('demoVision') ?? false;
     devFailures = _prefs.getInt('devFailures') ?? 0;
     final locked = _prefs.getInt('devLockedUntil');
     devLockedUntil = locked == null ? null : DateTime.fromMillisecondsSinceEpoch(locked);
@@ -479,6 +481,8 @@ class AppState extends ChangeNotifier {
         demoPreorder = value;
       case 'demoAgeProof':
         demoAgeProof = value;
+      case 'demoVision':
+        demoVision = value;
     }
     _prefs.setBool(key, value);
     notifyListeners();
@@ -551,6 +555,7 @@ class AppState extends ChangeNotifier {
     reduceAnimations = false;
     demoPreorder = false;
     demoAgeProof = false;
+    demoVision = false;
     filter
       ..categories = {}
       ..openOnly = false

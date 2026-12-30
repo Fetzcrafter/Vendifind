@@ -6,6 +6,7 @@ import 'package:vendifind/main.dart';
 import 'package:vendifind/models.dart';
 import 'package:vendifind/screens/detail_screen.dart';
 import 'package:vendifind/screens/map_screen.dart';
+import 'package:vendifind/screens/vision_screen.dart';
 import 'package:vendifind/services.dart';
 import 'package:vendifind/state.dart';
 
@@ -101,6 +102,26 @@ void main() {
     expect(state.staleCells(cells, now.add(const Duration(days: 8))), cells);
     final (south, west, north, east) = osmBounds(cells);
     expect(south <= 50.01 && west <= 8.01 && north >= 50.09 && east >= 8.09, true);
+  });
+
+  test('Vision-Demo: Allergene schließen aus, Ernährungsweise wird beachtet', () {
+    final snack = demoOffers.first;
+    expect(matchOffer(snack, Diet.any, {'Milch'}), Match.blocked);
+    expect(matchOffer(snack, Diet.vegetarian, {}), Match.fits);
+    expect(matchOffer(snack, Diet.vegan, {}), Match.other);
+  });
+
+  testWidgets('Vision-Demo: Stempeln und gesperrtes Paket', (tester) async {
+    tester.view.physicalSize = const Size(1200, 4000);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const MaterialApp(home: VisionScreen()));
+    await tester.tap(find.widgetWithText(FilterChip, 'Milch'));
+    await tester.pump();
+    expect(find.textContaining('Nicht geeignet'), findsNWidgets(2));
+    await tester.tap(find.text('Kauf simulieren'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining('1 von 10'), findsOneWidget);
   });
 
   testWidgets('App startet und die vier Reiter sind erreichbar', (tester) async {
