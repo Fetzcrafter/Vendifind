@@ -1,0 +1,211 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:latlong2/latlong.dart';
+import 'package:vendifind/models.dart';
+import 'package:vendifind/services.dart';
+import 'package:vendifind_server/vendifind_server.dart';
+
+/// Winziges gültiges Gerüst: Kopf, Bilddaten, Ende.
+const _jpeg = [0xFF, 0xD8, 0xFF, 0xDA, 0, 2, 0x11, 0x22, 0xFF, 0x00, 0x33, 0xFF, 0xD9];
+
+void main() {
+  late Directory dir;
+  late VendifindServer server;
+  late String url;
+
+  setUp(() async {
+    dir = Directory.systemTemp.createTempSync('vendifind');
+    server = VendifindServer(File('${dir.path}/daten.db'));
+    await server.start(address: InternetAddress.loopbackIPv4, port: 0);
+    url = 'http://127.0.0.1:${server.port}';
+  });
+
+  tearDown(() async {
+    await server.stop();
+    dir.deleteSync(recursive: true);
+  });
+
+  final machine = Machine(
+      id: 'own-1',
+      name: 'Eierautomat am Hof',
+      category: Category.food,
+      position: const LatLng(50, 8),
+      source: Source.user);
+
+  test('Server kennt alle Kategorien der App', () {
+    expect(categories, {for (final c in Category.values) c.name});
+  });
+
+  test('Eintragen, doppelt senden, melden und nach Neustart wiederfinden', () async {
+    await uploadMachine(url, machine);
+    await uploadMachine(url, machine);
+    await uploadReport(url, machine.id, 'Defekt');
+    expect((await loadServerMachines(url)).map((m) => m.name), ['Eierautomat am Hof']);
+
+    await server.stop();
+    server = VendifindServer(File('${dir.path}/daten.db'));
+    await server.start(address: InternetAddress.loopbackIPv4, port: 0);
+    expect((server.store as SqliteStore).count, 1);
+  });
+
+  test('Unsinn wird abgelehnt', () async {
+    Future<int> post(String body, [String type = 'application/json']) async =>
+        (await http.post(Uri.parse('$url/machines'), headers: {'Content-Type': type}, body: body))
+            .statusCode;
+    expect(await post('kein json'), 400);
+    expect(await post('{"id":"a","name":"x","category":"snack","lat":500,"lon":0}'), 400);
+    expect(await post('{}', 'text/plain'), 415);
+    expect(await post('x' * 20000), 413);
+    expect((server.store as SqliteStore).count, 0);
+  });
+
+  test('Konten mit eingebauter Datenbank: anmelden, eintragen, abmelden', () async {
+    await server.stop();
+    server = VendifindServer.withStore(SqliteAccountStore(File('${dir.path}/konten.db')));
+    await server.start(address: InternetAddress.loopbackIPv4, port: 0);
+    url = 'http://127.0.0.1:${server.port}';
+
+    expect((await serverInfo(url)).accounts, true);
+    await expectLater(uploadMachine(url, machine), throwsA(isA<ServerError>()));
+    await authenticate(url, 'a@example.org', 'ein-langes-passwort', register: true);
+    final token =
+        await authenticate(url, 'a@example.org', 'ein-langes-passwort', register: false);
+    await uploadMachine(url, machine, token);
+    expect(await loadServerMachines(url), hasLength(1));
+    await endServerSession(url, token);
+    await expectLater(uploadMachine(url, machine, token), throwsA(isA<ServerError>()));
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('Preise, Stimmen, Bestätigen, Favoriten und Fotos teilen', () async {
+    final a = DetailApi(url, device: 'geraeta');
+    final b = DetailApi(url, device: 'geraetb');
+    expect((await serverInfo(url)).details, true);
+
+    await a.addProduct('osm-1', 'Wasser', 1.5);
+    var products = (await b.details('osm-1'))['products'] as List;
+    final id = products.single['id'] as int;
+    await b.vote(id, 1);
+    await b.vote(id, 1);
+    products = (await a.details('osm-1'))['products'] as List;
+    expect([products.single['price'], products.single['up'], products.single['mine']], [1.5, 1, 0]);
+    await b.vote(id, 0);
+    expect(((await a.details('osm-1'))['products'] as List).single['up'], 0);
+
+    await a.confirm('osm-1');
+    await a.confirm('osm-1');
+    expect((await b.details('osm-1'))['confirmations']['count'], 1);
+
+    await a.setFavorite('osm-1', true);
+    expect(await a.favorites(), ['osm-1']);
+    expect(await b.favorites(), isEmpty);
+    await a.setFavorite('osm-1', false);
+    expect(await a.favorites(), isEmpty);
+
+    await a.addPhoto('osm-1', _jpeg);
+    final photo = ((await b.details('osm-1'))['photos'] as List).single['id'] as int;
+    final loaded = await http.get(Uri.parse(b.photoUrl(photo)));
+    expect(loaded.bodyBytes, cleanJpeg(Uint8List.fromList(_jpeg)));
+    await b.votePhoto(photo, 1);
+    await b.votePhoto(photo, 1);
+    var shown = ((await a.details('osm-1'))['photos'] as List).single;
+    expect([shown['up'], shown['down'], shown['vote']], [1, 0, 0]);
+    await a.addPhoto('osm-1', _jpeg);
+    // Besser bewertet steht vorn, auch wenn das andere neuer ist.
+    expect((((await a.details('osm-1'))['photos'] as List).first as Map)['id'], photo);
+    await b.votePhoto(photo, -1);
+    shown = ((await b.details('osm-1'))['photos'] as List).last;
+    expect([shown['id'], shown['down'], shown['vote']], [photo, 1, -1]);
+    await a.deletePhoto(
+        ((await a.details('osm-1'))['photos'] as List).first['id'] as int);
+    await expectLater(b.votePhoto(9999, 1), throwsA(isA<ServerError>()));
+    await expectLater(b.deletePhoto(photo), throwsA(isA<ServerError>()));
+    await b.reportPhoto(photo);
+    expect((await b.details('osm-1'))['photos'], isEmpty);
+    await a.deletePhoto(photo);
+    expect((await a.details('osm-1'))['photos'], isEmpty);
+    await expectLater(a.addPhoto('osm-1', [1, 2, 3]), throwsA(isA<ServerError>()));
+  });
+
+  test('Passwort ändern und Konto löschen', () async {
+    await server.stop();
+    server = VendifindServer.withStore(SqliteAccountStore(File('${dir.path}/v.db')));
+    await server.start(address: InternetAddress.loopbackIPv4, port: 0);
+    url = 'http://127.0.0.1:${server.port}';
+    const mail = 'b@example.org', old = 'ein-langes-passwort', next = 'noch-ein-passwort';
+
+    final token = await authenticate(url, mail, old, register: true);
+    await expectLater(changePassword(url, token, 'falsch-falsch', next),
+        throwsA(isA<ServerError>().having((e) => e.status, 'status', 403)));
+    final fresh = await changePassword(url, token, old, next);
+    await expectLater(uploadMachine(url, machine, token), throwsA(isA<ServerError>()));
+    await expectLater(
+        authenticate(url, mail, old, register: false), throwsA(isA<ServerError>()));
+    await uploadMachine(url, machine, fresh);
+    await DetailApi(url, token: fresh).setFavorite(machine.id, true);
+
+    await deleteServerAccount(url, fresh, next);
+    await expectLater(
+        authenticate(url, mail, next, register: false), throwsA(isA<ServerError>()));
+    expect(await loadServerMachines(url), hasLength(1));
+    final again = await authenticate(url, mail, old, register: true);
+    expect(await DetailApi(url, token: again).favorites(), isEmpty);
+  }, timeout: const Timeout(Duration(minutes: 3)));
+
+  test('X-Forwarded-For zählt nur vom eigenen Rechner', () {
+    final local = InternetAddress.loopbackIPv4, lan = InternetAddress('192.168.0.9');
+    expect(clientAddress(local, '1.2.3.4, 5.6.7.8'), '5.6.7.8');
+    expect(clientAddress(local, null), '127.0.0.1');
+    expect(clientAddress(lan, '1.2.3.4'), '192.168.0.9');
+  });
+
+  test('Mit Konten darf ohne Anmeldung nur gelesen werden', () async {
+    await server.stop();
+    server = VendifindServer.withStore(SqliteAccountStore(File('${dir.path}/k.db')));
+    await server.start(address: InternetAddress.loopbackIPv4, port: 0);
+    url = 'http://127.0.0.1:${server.port}';
+    final guest = DetailApi(url, device: 'gast');
+    expect((await guest.details('osm-1'))['products'], isEmpty);
+    await expectLater(guest.addProduct('osm-1', 'x', 1), throwsA(isA<ServerError>()));
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('Fotos verlieren Ort und Kameradaten, behalten die Drehung', () {
+    // Exif mit Drehung 6, dahinter ein erfundener Ortstext.
+    final exif = [
+      0x45, 0x78, 0x69, 0x66, 0, 0, 0x4D, 0x4D, 0, 0x2A, 0, 0, 0, 8, 0, 1, //
+      0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0, ...'GEHEIM'.codeUnits,
+    ];
+    final input = Uint8List.fromList([
+      0xFF, 0xD8, 0xFF, 0xE1, 0, exif.length + 2, ...exif, //
+      ..._jpeg.sublist(2), ...'ANHANG'.codeUnits,
+    ]);
+    final clean = cleanJpeg(input)!;
+    final text = String.fromCharCodes(clean);
+    expect(text, isNot(contains('GEHEIM')));
+    expect(text, isNot(contains('ANHANG')));
+    expect(text, contains('Exif'));
+    expect(cleanJpeg(clean), clean);
+  });
+
+  test('Passwort nur über HTTPS oder im eigenen Netz', () {
+    expect(isSafeForPassword('http://192.168.0.5:8080'), true);
+    expect(isSafeForPassword('https://beispiel.de'), true);
+    expect(isSafeForPassword('http://beispiel.de'), false);
+    expect(isSafeForPassword('http://192.168.0.5.beispiel.de'), false);
+  });
+
+  test('Nur WLAN-Adressen werden zum Eintragen angeboten', () {
+    expect(isLanAddress('wlan0', '192.168.178.20'), true);
+    expect(isLanAddress('swlan0', '10.42.0.1'), true);
+    expect(isLanAddress('rmnet_data2', '10.120.4.7'), false);
+    expect(isLanAddress('tun0', '10.8.0.2'), false);
+    expect(isLanAddress('wlan0', '100.70.1.2'), false);
+  });
+
+  test('Adresse wird vervollständigt', () {
+    expect(normalizeServerUrl(' 192.168.0.5:8080/ '), 'http://192.168.0.5:8080');
+    expect(normalizeServerUrl(''), '');
+  });
+}
