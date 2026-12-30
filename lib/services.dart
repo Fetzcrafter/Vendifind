@@ -276,6 +276,15 @@ class DetailApi {
     return data;
   }
 
+  Future<List<Map<String, dynamic>>> offers(String machine) async =>
+      ((await _send('GET', 'shop/$machine/offers'))['offers'] as List)
+          .cast<Map<String, dynamic>>();
+  Future<Map<String, dynamic>> shopAccount() => _send('GET', 'shop/me');
+  Future<Map<String, dynamic>> reserve(String machine, String offer, {bool redeem = false}) =>
+      _send('POST', 'shop/$machine/orders', json: {'offer': offer, 'redeem': redeem});
+  Future<Map<String, dynamic>> orderAction(int order, String action, [String code = '']) =>
+      _send('POST', 'shop/orders/$order/$action', json: {'code': code});
+
   Future<Map<String, dynamic>> details(String machine) =>
       _send('GET', 'machines/$machine/details');
   Future<void> addProduct(String machine, String name, double price) =>

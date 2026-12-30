@@ -302,6 +302,7 @@ class AppState extends ChangeNotifier {
     final dir = await getApplicationSupportDirectory();
     // Anmeldung als Standard.
     final server = VendifindServer.withStore(SqliteAccountStore(File('${dir.path}/server.db')));
+    server.shop = Shop(SimulatedMachine());
     await server.start();
     localServer = server;
     localAddresses = await lanAddresses(server.port);

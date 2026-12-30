@@ -65,6 +65,7 @@ class _ServerPageState extends State<ServerPage> {
         final file = File('${dir.path}/server.db');
         final server = VendifindServer.withStore(
             _accounts ? SqliteAccountStore(file) : SqliteStore(file));
+        server.shop = Shop(SimulatedMachine());
         await server.start();
         _server = server;
         _background = await _keepAlive(true);
