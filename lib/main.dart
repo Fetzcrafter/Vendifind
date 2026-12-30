@@ -2,6 +2,7 @@ import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
 
 import 'design.dart';
+import 'screens/intro_screen.dart';
 import 'screens/map_screen.dart';
 import 'screens/profile_screen.dart';
 import 'screens/search_screen.dart';
@@ -72,7 +73,7 @@ class VendifindApp extends StatelessWidget {
             child: child!,
           );
         },
-        home: const Home(),
+        home: state.introSeen ? const Home() : const IntroScreen(),
       ),
     );
   }

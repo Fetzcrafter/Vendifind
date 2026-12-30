@@ -4,7 +4,9 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../art.dart';
 import '../design.dart';
+import '../mascot.dart';
 import '../models.dart';
 
 const allergens = ['Gluten', 'Milch', 'Erdnüsse', 'Schalenfrüchte', 'Soja', 'Ei'];
@@ -75,7 +77,7 @@ class _VisionScreenState extends State<VisionScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text('So könnte Vendifind später aussehen. Alle Angebote sind erfunden: '
+          const VendiSays('So könnte Vendifind später aussehen. Alle Angebote sind erfunden: '
               'Nichts wird bestellt, bezahlt, gespeichert oder gesendet.'),
           title('Mein Geschmack'),
           SegmentedButton<Diet>(
@@ -161,7 +163,7 @@ class _OfferCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(offer.category.icon),
+                ProductArt(ArtKind.gift, size: 48),
                 const SizedBox(width: 10),
                 Expanded(
                     child: Text('${offer.name} · ${offer.price}',

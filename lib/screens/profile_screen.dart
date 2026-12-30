@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../design.dart';
+import '../mascot.dart';
 import '../services.dart';
 import '../state.dart';
 import '../widgets.dart';
 import 'dev_screen.dart';
+import 'help_screen.dart';
+import 'intro_screen.dart';
 
 const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '0.1.0-lokal');
 
@@ -229,6 +232,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
         children: [
           Text('Profil', style: Theme.of(context).textTheme.headlineSmall),
           const SizedBox(height: 12),
+          const VendiSays('Schön, dass du da bist! Wenn du nicht weiterkommst, frag mich.',
+              mood: Mood.wave),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            children: [
+              FilledButton.tonalIcon(
+                onPressed: () => Navigator.push(
+                    context, MaterialPageRoute<void>(builder: (_) => const HelpScreen())),
+                icon: const Icon(Icons.help_outline),
+                label: const Text('Frag Vendi'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                        builder: (context) =>
+                            IntroScreen(onDone: () => Navigator.pop(context)))),
+                child: const Text('Begrüßung ansehen'),
+              ),
+            ],
+          ),
           const Card(
             child: ListTile(
               leading: Icon(Icons.science_outlined),

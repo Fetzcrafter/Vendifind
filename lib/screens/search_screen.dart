@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../design.dart';
+import '../mascot.dart';
 import '../services.dart';
 import '../state.dart';
 import '../widgets.dart';
@@ -142,6 +143,13 @@ class _SearchScreenState extends State<SearchScreen> {
             ),
           const Divider(),
           Text('${results.length} Automaten'),
+          if (results.isEmpty)
+            EmptyState(
+              title: 'Hier ist nichts',
+              text: f.active
+                  ? 'Mit diesen Filtern finde ich nichts. Lockere sie ein wenig.'
+                  : 'Zoome auf der Karte heran, dann lade ich die Automaten.',
+            ),
           for (final m in results.take(50))
             MachineTile(machine: m, onTap: () => openMachine(context, m)),
           if (results.length > 50) const Text('Es werden die ersten 50 angezeigt.'),

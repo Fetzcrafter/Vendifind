@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../art.dart';
 import '../design.dart';
+import '../mascot.dart';
 import '../models.dart';
 import '../state.dart';
 import '../widgets.dart';
@@ -69,6 +71,10 @@ class DetailScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          MachineScene(
+              category: machine.category,
+              lit: report == null && machine.isOpen(DateTime.now()) == true),
+          const SizedBox(height: 12),
           DropIn(
             child: Container(
               padding: const EdgeInsets.all(20),
@@ -171,7 +177,9 @@ class DetailScreen extends StatelessWidget {
           title('Öffnungszeiten'),
           Text(machine.openingHours ?? 'Unbekannt'),
           title('Produkte und Preise'),
-          if (products.isEmpty) const Text('Noch keine Angaben.'),
+          if (products.isEmpty && state.detailApi == null)
+            const VendiSays('Hier kenne ich noch keine Preise. Weißt du welche?',
+                mood: Mood.think),
           for (var i = 0; i < products.length; i++) _productCard(context, state, products[i], i),
           if (state.detailApi == null)
             OutlinedButton.icon(
@@ -217,6 +225,7 @@ class DetailScreen extends StatelessWidget {
     final mine = state.votes[key] ?? 0;
     return Card(
       child: ListTile(
+        leading: ProductArt(artFor(p.name), size: 48),
         title: Text('${p.name} · ${formatPrice(p.price)}'),
         subtitle: Text(p.fromOperator ? 'Vom Betreiber (Beispiel)' : 'Aus der Community'),
         trailing: p.fromOperator

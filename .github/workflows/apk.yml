@@ -51,6 +51,8 @@ jobs:
           (cd server && dart pub get)
           flutter analyze --no-fatal-infos --no-fatal-warnings
           flutter test
+          # Bildschirmfotos zum Ansehen; ein Fehler hier stoppt den Build nicht.
+          SCREENSHOTS=1 flutter test --update-goldens test/screenshots_test.dart || echo "Bildschirmfotos fehlgeschlagen"
           flutter build apk --release --build-name="$VERSION" \
             --build-number="${{ github.run_number }}" --dart-define=APP_VERSION="$VERSION"
           cp build/app/outputs/flutter-apk/app-release.apk "vendifind-$VERSION.apk"
@@ -74,6 +76,7 @@ jobs:
           git init -q -b ci-logs
           tail -n 600 "$RUNNER_TEMP/build.log" > build.log || echo "kein Protokoll" > build.log
           cp "$GITHUB_WORKSPACE/pubspec.lock" . 2>/dev/null || true
+          cp -r "$GITHUB_WORKSPACE/test/goldens" screens 2>/dev/null || true
           printf 'run=%s\ncommit=%s\nresult=%s\n' "${{ github.run_number }}" "$GITHUB_SHA" "${{ job.status }}" > status.txt
           git add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Build ${{ github.run_number }}"

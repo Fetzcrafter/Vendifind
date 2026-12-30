@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:vendifind/art.dart';
 import 'package:vendifind/demo_data.dart';
 import 'package:vendifind/main.dart';
 import 'package:vendifind/models.dart';
 import 'package:vendifind/screens/detail_screen.dart';
+import 'package:vendifind/screens/help_screen.dart';
 import 'package:vendifind/screens/map_screen.dart';
 import 'package:vendifind/screens/vision_screen.dart';
 import 'package:vendifind/services.dart';
@@ -124,8 +126,35 @@ void main() {
     expect(find.textContaining('1 von 10'), findsOneWidget);
   });
 
-  testWidgets('App startet und die vier Reiter sind erreichbar', (tester) async {
+  test('Symbolbilder passen zum Produktnamen', () {
+    expect(artFor('Cola 0,33 l'), ArtKind.can);
+    expect(artFor('Eistee Pfirsich'), ArtKind.can);
+    expect(artFor('Freiland-Eier'), ArtKind.egg);
+    expect(artFor('Eis am Stiel'), ArtKind.iceCream);
+    expect(artFor('Etwas ganz anderes'), ArtKind.other);
+  });
+
+  test('Vendi findet Hilfethemen', () {
+    expect(findHelp('server').first.question, contains('Server'));
+    expect(findHelp(''), helpTopics);
+    expect(findHelp('xyzxyz'), isEmpty);
+  });
+
+  testWidgets('Erster Start: Begrüßung, dann die Karte', (tester) async {
     SharedPreferences.setMockInitialValues({'autoLoad': false});
+    final state = AppState();
+    await state.load();
+    await tester.pumpWidget(AppScope(state: state, child: const VendifindApp()));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.text('Hallo, ich bin Vendi!'), findsOneWidget);
+    await tester.tap(find.text('Überspringen'));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(state.introSeen, true);
+    expect(find.byType(NavigationBar), findsOneWidget);
+  });
+
+  testWidgets('App startet und die vier Reiter sind erreichbar', (tester) async {
+    SharedPreferences.setMockInitialValues({'autoLoad': false, 'introSeen': true});
     final state = AppState();
     await state.load();
     await tester.pumpWidget(AppScope(state: state, child: const VendifindApp()));

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../art.dart';
 import '../design.dart';
+import '../mascot.dart';
 import '../models.dart';
 import '../services.dart';
 import '../widgets.dart';
@@ -169,6 +171,7 @@ class _ServerDetailsState extends State<ServerDetails> {
         for (final p in products)
           Card(
             child: ListTile(
+              leading: ProductArt(artFor(p['name'] as String), size: 48),
               title: Text('${p['name']} · ${formatPrice((p['price'] as num).toDouble())}'),
               subtitle: const Text('Vom Server'),
               trailing: Row(
@@ -179,6 +182,11 @@ class _ServerDetailsState extends State<ServerDetails> {
                 ],
               ),
             ),
+          ),
+        if (products.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
+            child: VendiSays('Noch keine Preise. Sei die erste Person!', mood: Mood.think),
           ),
         OutlinedButton.icon(
           onPressed: _addPrice,
@@ -196,6 +204,17 @@ class _ServerDetailsState extends State<ServerDetails> {
           padding: const EdgeInsets.only(top: 20, bottom: 8),
           child: Text('Fotos', style: Theme.of(context).textTheme.titleMedium),
         ),
+        if (photos.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              children: [
+                ProductArt(artForCategory(widget.machine.category), size: 90),
+                const SizedBox(width: 12),
+                const Expanded(child: Text('Symbolbild. Es gibt noch kein echtes Foto.')),
+              ],
+            ),
+          ),
         Wrap(
           spacing: 8,
           runSpacing: 8,

@@ -6,11 +6,13 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../design.dart';
+import '../mascot.dart';
 import '../models.dart';
 import '../services.dart';
 import '../state.dart';
 import '../widgets.dart';
 import 'detail_screen.dart';
+import 'help_screen.dart';
 import 'suggest_screen.dart';
 
 class Cluster {
@@ -243,6 +245,15 @@ class _MapScreenState extends State<MapScreen> with SingleTickerProviderStateMix
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
+                    Tooltip(
+                      message: 'Frag Vendi',
+                      child: InkResponse(
+                        onTap: () => Navigator.push(context,
+                            MaterialPageRoute<void>(builder: (_) => const HelpScreen())),
+                        child: const Vendi(size: 52),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                     FloatingActionButton.small(
                       heroTag: 'locate',
                       tooltip: 'Mein Standort',

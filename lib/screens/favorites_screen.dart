@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../mascot.dart';
 import '../state.dart';
 import '../widgets.dart';
 import 'detail_screen.dart';
@@ -18,7 +19,11 @@ class FavoritesScreen extends StatelessWidget {
           Text('Favoriten', style: Theme.of(context).textTheme.headlineSmall),
           const SizedBox(height: 12),
           if (list.isEmpty)
-            const Text('Tippe in einem Automatenprofil auf das Herz, um ihn hier zu speichern.'),
+            const EmptyState(
+              title: 'Noch keine Favoriten',
+              text: 'Tippe in einem Automatenprofil auf das Herz, um ihn hier zu speichern.',
+              mood: Mood.sleep,
+            ),
           for (final m in list)
             MachineTile(
               machine: m,
