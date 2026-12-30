@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vendifind/art.dart';
 import 'package:vendifind/demo_data.dart';
+import 'package:vendifind/freshness.dart';
 import 'package:vendifind/main.dart';
 import 'package:vendifind/models.dart';
 import 'package:vendifind/screens/detail_screen.dart';
@@ -123,6 +124,19 @@ void main() {
     await tester.tap(find.text('Kauf simulieren'));
     await tester.pump(const Duration(seconds: 1));
     expect(find.textContaining('1 von 10'), findsOneWidget);
+  });
+
+  test('Lohnt sich der Weg: Meldung vor Bestätigung, Altes als veraltet', () {
+    final now = DateTime(2026, 6, 30);
+    int before(int days) => now.subtract(Duration(days: days)).millisecondsSinceEpoch;
+    expect(judge({}, now).$1, Freshness.unknown);
+    expect(judge({'confirmations': {'last': before(2)}}, now).$2, 'Zuletzt bestätigt vor 2 Tagen.');
+    expect(judge({'confirmations': {'last': before(40)}}, now).$1, Freshness.old);
+    final problem = judge({
+      'status': {'count': 1, 'kind': 'broken', 'at': before(1)},
+      'confirmations': {'last': before(2)},
+    }, now);
+    expect(problem, (Freshness.problem, '1 Person meldet: defekt (vor 1 Tag).'));
   });
 
   testWidgets('App startet und die vier Reiter sind erreichbar', (tester) async {

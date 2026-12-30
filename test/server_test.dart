@@ -98,6 +98,18 @@ void main() {
     await a.confirm('osm-1');
     expect((await b.details('osm-1'))['confirmations']['count'], 1);
 
+    // Leer/defekt sehen auch andere; eine spätere Bestätigung hebt es auf.
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await a.setStatus('osm-9', 'empty');
+    final seen = (await b.details('osm-9'))['status'] as Map<String, dynamic>;
+    expect((seen['count'], seen['kind'], seen['mine']), (1, 'empty', ''));
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await b.confirm('osm-9');
+    expect((await b.details('osm-9'))['status']['count'], 0);
+    await a.setStatus('osm-9', '');
+    expect((await a.details('osm-9'))['status']['mine'], '');
+    await expectLater(a.setStatus('osm-9', 'kaputt'), throwsA(isA<ServerError>()));
+
     await a.setFavorite('osm-1', true);
     expect(await a.favorites(), ['osm-1']);
     expect(await b.favorites(), isEmpty);

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../design.dart';
+import '../freshness.dart';
 import '../models.dart';
 import '../state.dart';
 import '../widgets.dart';
@@ -29,6 +30,27 @@ class DetailScreen extends StatelessWidget {
         {'api': '1', 'destination': '${p.latitude},${p.longitude}'});
     final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (!ok && context.mounted) showMessage(context, 'Keine passende App gefunden.');
+  }
+
+  /// Meldung lokal merken und, wenn möglich, für andere sichtbar machen.
+  Future<void> _status(BuildContext context, String kind, String? text) async {
+    final state = AppScope.of(context);
+    state.report(machine.id, text);
+    final api = state.detailApi;
+    var shared = false;
+    if (api != null && state.canShare) {
+      try {
+        await api.setStatus(machine.id, kind);
+        shared = true;
+        freshnessChanged.value++;
+      } catch (e) {
+        state.logError(errorText(e));
+      }
+    }
+    if (!context.mounted) return;
+    final done = kind.isEmpty ? 'Zurückgenommen' : 'Gemeldet';
+    showMessage(context,
+        shared ? '$done, auch auf dem Server.' : '$done (nur auf diesem Gerät gespeichert).');
   }
 
   Future<void> _addPrice(BuildContext context) async {
@@ -115,6 +137,12 @@ class DetailScreen extends StatelessWidget {
               ),
             ),
           ),
+          if (state.detailApi != null)
+            FreshnessCard(
+              key: ValueKey('frisch|${state.serverUrl}|${state.token}|${machine.id}'),
+              api: state.detailApi!,
+              machine: machine.id,
+            ),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
@@ -152,6 +180,7 @@ class DetailScreen extends StatelessWidget {
                       try {
                         await api.confirm(machine.id);
                         shared = true;
+                        freshnessChanged.value++;
                       } catch (e) {
                         state.logError(errorText(e));
                       }
@@ -166,14 +195,14 @@ class DetailScreen extends StatelessWidget {
                   child: const Text('Alles stimmt')),
               if (report == null) ...[
                 OutlinedButton(
-                    onPressed: () => state.report(machine.id, 'Als leer gemeldet'),
+                    onPressed: () => _status(context, 'empty', 'Als leer gemeldet'),
                     child: const Text('Leer')),
                 OutlinedButton(
-                    onPressed: () => state.report(machine.id, 'Als defekt gemeldet'),
+                    onPressed: () => _status(context, 'broken', 'Als defekt gemeldet'),
                     child: const Text('Defekt')),
               ] else
                 OutlinedButton(
-                    onPressed: () => state.report(machine.id, null),
+                    onPressed: () => _status(context, '', null),
                     child: const Text('Meldung zurücknehmen')),
             ],
           ),

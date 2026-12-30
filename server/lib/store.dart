@@ -56,6 +56,7 @@ abstract class DetailStore {
   /// false, wenn es das Produkt nicht gibt. [value] 0 nimmt die Stimme zurück.
   bool vote(int product, String voter, int value);
   void confirm(String machine, String voter);
+  void setStatus(String machine, String voter, String kind);
   List<String> favorites(String voter);
   void setFavorite(String voter, String machine, bool on);
   int addPhoto(String machine, String voter, Uint8List data);
@@ -109,6 +110,9 @@ class SqliteStore extends Store implements DetailStore {
         voter text not null, value integer not null, primary key (product_id, voter));
       create table if not exists confirmations (
         machine_id text not null, voter text not null, at integer not null,
+        primary key (machine_id, voter));
+      create table if not exists status (
+        machine_id text not null, voter text not null, kind text not null, at integer not null,
         primary key (machine_id, voter));
       create table if not exists favorites (
         voter text not null, machine_id text not null, primary key (voter, machine_id));
@@ -209,7 +213,21 @@ class SqliteStore extends Store implements DetailStore {
       from photos p where machine_id = ?
         and not exists (select 1 from photo_reports r where r.photo_id = p.id and r.voter = ?)
       order by up - down desc, id desc limit 30''', [voter, voter, machine, voter]);
+    // Meldungen zählen 14 Tage lang und nur, wenn seither niemand bestätigt hat.
+    final since = _now() - const Duration(days: 14).inMilliseconds;
+    final problems = _db.select(
+        'select kind, at from status where machine_id = ? and at > ? and at >= ? '
+        'order by at desc',
+        [machine, since, confirmed['last'] ?? 0]);
+    final own = _db.select(
+        'select kind from status where machine_id = ? and voter = ?', [machine, voter]);
     return {
+      'status': {
+        'count': problems.length,
+        'kind': problems.isEmpty ? null : problems.first['kind'],
+        'at': problems.isEmpty ? null : problems.first['at'],
+        'mine': own.isEmpty ? '' : own.first['kind'],
+      },
       'products': [
         for (final p in products)
           {
@@ -262,6 +280,19 @@ class SqliteStore extends Store implements DetailStore {
   void confirm(String machine, String voter) {
     _room('confirmations');
     _db.execute('insert or replace into confirmations values (?, ?, ?)', [machine, voter, _now()]);
+    _db.execute('delete from status where machine_id = ? and voter = ?', [machine, voter]);
+  }
+
+  /// [kind] 'empty' oder 'broken'; leer nimmt die eigene Meldung zurück.
+  @override
+  void setStatus(String machine, String voter, String kind) {
+    if (kind.isEmpty) {
+      _db.execute('delete from status where machine_id = ? and voter = ?', [machine, voter]);
+    } else {
+      _room('status');
+      _db.execute(
+          'insert or replace into status values (?, ?, ?, ?)', [machine, voter, kind, _now()]);
+    }
   }
 
   @override
@@ -382,6 +413,7 @@ class SqliteAccountStore extends SqliteStore implements AccountStore {
         'delete from favorites where voter = ?',
         'delete from votes where voter = ?',
         'delete from confirmations where voter = ?',
+        'delete from status where voter = ?',
         'delete from photo_reports where voter = ?',
         'delete from photo_votes where voter = ?',
         'delete from photos where created_by = ?',

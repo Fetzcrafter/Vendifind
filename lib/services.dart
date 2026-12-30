@@ -293,6 +293,8 @@ class DetailApi {
       _send('POST', 'products/$product/vote', json: {'value': value});
   Future<void> confirm(String machine) =>
       _send('POST', 'machines/$machine/confirm', json: <String, dynamic>{});
+  Future<void> setStatus(String machine, String kind) =>
+      _send('POST', 'machines/$machine/status', json: {'kind': kind});
   Future<List<String>> favorites() async =>
       ((await _send('GET', 'favorites'))['favorites'] as List).cast<String>();
   Future<void> setFavorite(String machine, bool on) =>

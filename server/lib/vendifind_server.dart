@@ -19,7 +19,7 @@ export 'photo.dart';
 export 'shop.dart';
 export 'store.dart';
 
-const serverVersion = '0.4.0';
+const serverVersion = '0.5.0';
 
 /// Muss zu den Kategorien der App passen (wird dort getestet).
 const categories = {
@@ -201,6 +201,14 @@ class VendifindServer {
         final voter = await _requireVoter(request);
         await _body(request);
         d.confirm(machine, voter);
+        await _send(request, 200, {'ok': true});
+      } else if (post && path[2] == 'status') {
+        final voter = await _requireVoter(request);
+        final kind = (await _body(request))['kind'];
+        if (kind != '' && kind != 'empty' && kind != 'broken') {
+          throw Rejected(400, 'kind ist ungültig.');
+        }
+        d.setStatus(machine, voter, kind as String);
         await _send(request, 200, {'ok': true});
       } else if (post && path[2] == 'photos') {
         final voter = await _requireVoter(request);
