@@ -68,6 +68,17 @@ ProductKind productKind(String name, Category category) {
   };
 }
 
+Color _productColor(String name, Category category) => switch (productKind(name, category)) {
+      ProductKind.bottle => const Color(0xFF6CC4F5),
+      ProductKind.cup => const Color(0xFFD9A98B),
+      ProductKind.bar => const Color(0xFFC4A7F2),
+      ProductKind.bag => const Color(0xFFF5B544),
+      ProductKind.egg => const Color(0xFFF2E38B),
+      ProductKind.milk => const Color(0xFF9BB8FF),
+      ProductKind.bread => const Color(0xFFE9B872),
+      _ => category.color,
+    };
+
 /// Symbolbild für ein Produkt ohne echtes Foto.
 class ProductArt extends StatelessWidget {
   const ProductArt({super.key, required this.name, required this.category, this.size = 48});
@@ -81,7 +92,7 @@ class ProductArt extends StatelessWidget {
         label: 'Symbolbild',
         child: CustomPaint(
             size: Size.square(size),
-            painter: _ProductPainter(productKind(name, category), category.color)),
+            painter: _ProductPainter(productKind(name, category), _productColor(name, category))),
       );
 }
 
@@ -243,7 +254,8 @@ class _ScenePainter extends CustomPainter {
     }
     canvas.drawCircle(Offset(w * 0.85, h * 0.22), 14, Paint()..color = const Color(0xFFF4EBC1));
     canvas.drawCircle(Offset(w * 0.85 - 7, h * 0.22 - 5), 12, Paint()..color = const Color(0xFF1B1D39));
-    canvas.drawRect(Rect.fromLTWH(0, h * 0.84, w, h * 0.16), Paint()..color = _ink);
+    canvas.drawRect(
+        Rect.fromLTWH(0, h * 0.84, w, h * 0.16), Paint()..color = const Color(0xFF2A2B36));
 
     final mw = h * 0.46, mh = h * 0.68;
     final body = Rect.fromLTWH(w / 2 - mw / 2, h * 0.84 - mh, mw, mh);

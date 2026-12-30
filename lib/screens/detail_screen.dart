@@ -236,11 +236,13 @@ class DetailScreen extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   TextButton.icon(
+                    style: _voteStyle,
                     onPressed: () => state.vote(key, 1),
                     icon: Icon(mine == 1 ? Icons.thumb_up : Icons.thumb_up_outlined, size: 18),
                     label: Text('${p.up + (mine == 1 ? 1 : 0)}'),
                   ),
                   TextButton.icon(
+                    style: _voteStyle,
                     onPressed: () => state.vote(key, -1),
                     icon: Icon(mine == -1 ? Icons.thumb_down : Icons.thumb_down_outlined, size: 18),
                     label: Text('${p.down + (mine == -1 ? 1 : 0)}'),
@@ -251,6 +253,10 @@ class DetailScreen extends StatelessWidget {
     );
   }
 }
+
+/// Schmale Knöpfe, damit Name und Preis in eine Zeile passen.
+final _voteStyle = TextButton.styleFrom(
+    padding: const EdgeInsets.symmetric(horizontal: 6), minimumSize: const Size(48, 40));
 
 double? parsePrice(String text) {
   final value = double.tryParse(text.trim().replaceAll(',', '.'));
