@@ -7,6 +7,7 @@ import 'screens/profile_screen.dart';
 import 'screens/search_screen.dart';
 import 'screens/favorites_screen.dart';
 import 'state.dart';
+import 'vendi.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -72,7 +73,7 @@ class VendifindApp extends StatelessWidget {
             child: child!,
           );
         },
-        home: const Home(),
+        home: state.introSeen ? const Home() : const IntroScreen(),
       ),
     );
   }
@@ -98,9 +99,9 @@ class _HomeState extends State<Home> {
         children: [
           // Das Leuchten läuft nur, solange die Karte zu sehen ist.
           TickerMode(enabled: _index == 0, child: const MapScreen()),
-          SearchScreen(onShowMap: _showMap),
-          const FavoritesScreen(),
-          const ProfileScreen(),
+          TickerMode(enabled: _index == 1, child: SearchScreen(onShowMap: _showMap)),
+          TickerMode(enabled: _index == 2, child: const FavoritesScreen()),
+          TickerMode(enabled: _index == 3, child: const ProfileScreen()),
         ],
       ),
       bottomNavigationBar: NavigationBar(

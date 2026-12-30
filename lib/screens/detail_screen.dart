@@ -8,6 +8,8 @@ import '../widgets.dart';
 import 'demo_screens.dart';
 import 'server_details.dart';
 import 'vision_screen.dart';
+import '../art.dart';
+import '../vendi.dart';
 
 Future<void> openMachine(BuildContext context, Machine m) async {
   if (m.category.adult && !await ensureAdult(context)) return;
@@ -52,13 +54,15 @@ class DetailScreen extends StatelessWidget {
       appBar: AppBar(
         title: Text(machine.category.label),
         actions: [
+          const VendiButton('detail'),
           IconButton(
             tooltip: favorite ? 'Aus Favoriten entfernen' : 'Zu Favoriten hinzufügen',
             icon: AnimatedSwitcher(
               duration: MediaQuery.of(context).disableAnimations
                   ? Duration.zero
-                  : const Duration(milliseconds: 200),
-              transitionBuilder: (child, a) => ScaleTransition(scale: a, child: child),
+                  : const Duration(milliseconds: 500),
+              transitionBuilder: (child, a) => ScaleTransition(
+                  scale: CurvedAnimation(parent: a, curve: Curves.elasticOut), child: child),
               child: Icon(favorite ? Icons.favorite : Icons.favorite_border,
                   key: ValueKey(favorite)),
             ),
@@ -69,6 +73,10 @@ class DetailScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          MachineScene(
+              category: machine.category,
+              open: report == null ? machine.isOpen(DateTime.now()) : null),
+          const SizedBox(height: 12),
           DropIn(
             child: Container(
               padding: const EdgeInsets.all(20),
@@ -137,6 +145,7 @@ class DetailScreen extends StatelessWidget {
               OutlinedButton(
                   onPressed: () async {
                     state.confirm(machine.id);
+                    celebrate(context);
                     final api = state.detailApi;
                     var shared = false;
                     if (api != null && state.canShare) {
@@ -171,7 +180,8 @@ class DetailScreen extends StatelessWidget {
           title('Öffnungszeiten'),
           Text(machine.openingHours ?? 'Unbekannt'),
           title('Produkte und Preise'),
-          if (products.isEmpty) const Text('Noch keine Angaben.'),
+          if (products.isEmpty && state.detailApi == null)
+            const VendiNote('Noch keine Preise. Kennst du einen?'),
           for (var i = 0; i < products.length; i++) _productCard(context, state, products[i], i),
           if (state.detailApi == null)
             OutlinedButton.icon(
@@ -217,6 +227,7 @@ class DetailScreen extends StatelessWidget {
     final mine = state.votes[key] ?? 0;
     return Card(
       child: ListTile(
+        leading: ProductArt(name: p.name, category: machine.category),
         title: Text('${p.name} · ${formatPrice(p.price)}'),
         subtitle: Text(p.fromOperator ? 'Vom Betreiber (Beispiel)' : 'Aus der Community'),
         trailing: p.fromOperator

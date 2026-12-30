@@ -5,6 +5,7 @@ import '../services.dart';
 import '../state.dart';
 import '../widgets.dart';
 import 'dev_screen.dart';
+import '../vendi.dart';
 
 const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '0.1.0-lokal');
 
@@ -227,11 +228,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
       return ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('Profil', style: Theme.of(context).textTheme.headlineSmall),
+          const PageHeader('Profil', page: 'profile'),
           const SizedBox(height: 12),
           const Card(
             child: ListTile(
-              leading: Icon(Icons.science_outlined),
+              leading: Vendi(size: 56),
               title: Text('Testversion'),
               subtitle: Text('Suchen geht ohne Konto. Deine Eingaben bleiben auf diesem Gerät, '
                   'außer du verbindest unten einen Server und meldest dich dort an.'),

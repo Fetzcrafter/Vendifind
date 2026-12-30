@@ -89,6 +89,7 @@ class AppState extends ChangeNotifier {
   ThemeMode themeMode = ThemeMode.dark;
   bool materialYou = false;
   bool reduceAnimations = false;
+  bool introSeen = false;
 
   bool devUnlocked = false;
   bool demoPreorder = false;
@@ -115,6 +116,7 @@ class AppState extends ChangeNotifier {
     themeMode = ThemeMode.values.byName(_prefs.getString('theme') ?? 'dark');
     materialYou = _prefs.getBool('materialYou') ?? false;
     reduceAnimations = _prefs.getBool('reduceAnimations') ?? false;
+    introSeen = _prefs.getBool('introSeen') ?? false;
     serverUrl = _prefs.getString('serverUrl') ?? '';
     token = _prefs.getString('token') ?? '';
     accountEmail = _prefs.getString('accountEmail') ?? '';
@@ -473,6 +475,8 @@ class AppState extends ChangeNotifier {
         materialYou = value;
       case 'reduceAnimations':
         reduceAnimations = value;
+      case 'introSeen':
+        introSeen = value;
       case 'autoLoad':
         autoLoad = value;
       case 'showDemo':
@@ -553,6 +557,7 @@ class AppState extends ChangeNotifier {
     themeMode = ThemeMode.dark;
     materialYou = false;
     reduceAnimations = false;
+    introSeen = false;
     demoPreorder = false;
     demoAgeProof = false;
     demoVision = false;

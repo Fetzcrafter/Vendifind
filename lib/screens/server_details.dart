@@ -6,6 +6,8 @@ import '../models.dart';
 import '../services.dart';
 import '../widgets.dart';
 import 'detail_screen.dart';
+import '../art.dart';
+import '../vendi.dart';
 
 /// Geteilte Preise, Bestätigungen und Fotos vom Server.
 class ServerDetails extends StatefulWidget {
@@ -124,11 +126,8 @@ class _ServerDetailsState extends State<ServerDetails> {
   Widget build(BuildContext context) {
     final data = _data;
     if (_error != null) {
-      return ListTile(
-        leading: const Icon(Icons.cloud_off),
-        title: Text(_error!),
-        trailing: TextButton(onPressed: _load, child: const Text('Erneut')),
-      );
+      return VendiNote(_error!,
+          mood: Mood.sad, action: TextButton(onPressed: _load, child: const Text('Erneut')));
     }
     if (data == null) {
       return const Padding(
@@ -169,6 +168,7 @@ class _ServerDetailsState extends State<ServerDetails> {
         for (final p in products)
           Card(
             child: ListTile(
+              leading: ProductArt(name: p['name'] as String, category: widget.machine.category),
               title: Text('${p['name']} · ${formatPrice((p['price'] as num).toDouble())}'),
               subtitle: const Text('Vom Server'),
               trailing: Row(
@@ -196,6 +196,8 @@ class _ServerDetailsState extends State<ServerDetails> {
           padding: const EdgeInsets.only(top: 20, bottom: 8),
           child: Text('Fotos', style: Theme.of(context).textTheme.titleMedium),
         ),
+        if (photos.isEmpty)
+          const VendiNote('Noch kein Foto. Magst du das erste machen?', mood: Mood.wave),
         Wrap(
           spacing: 8,
           runSpacing: 8,

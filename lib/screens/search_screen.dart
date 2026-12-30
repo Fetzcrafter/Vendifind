@@ -5,6 +5,7 @@ import '../services.dart';
 import '../state.dart';
 import '../widgets.dart';
 import 'detail_screen.dart';
+import '../vendi.dart';
 
 class SearchScreen extends StatefulWidget {
   const SearchScreen({super.key, required this.onShowMap});
@@ -60,7 +61,7 @@ class _SearchScreenState extends State<SearchScreen> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('Suche und Filter', style: Theme.of(context).textTheme.headlineSmall),
+          const PageHeader('Suche und Filter', page: 'search'),
           const SizedBox(height: 12),
           TextField(
             controller: _text,
@@ -142,6 +143,9 @@ class _SearchScreenState extends State<SearchScreen> {
             ),
           const Divider(),
           Text('${results.length} Automaten'),
+          if (results.isEmpty)
+            const VendiNote('Ich finde nichts. Lockere die Filter oder lade die Karte neu.',
+                mood: Mood.sad),
           for (final m in results.take(50))
             MachineTile(machine: m, onTap: () => openMachine(context, m)),
           if (results.length > 50) const Text('Es werden die ersten 50 angezeigt.'),

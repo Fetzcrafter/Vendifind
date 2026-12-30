@@ -12,6 +12,7 @@ import '../state.dart';
 import '../widgets.dart';
 import 'detail_screen.dart';
 import 'suggest_screen.dart';
+import '../vendi.dart';
 
 class Cluster {
   Cluster(this.machines);
@@ -243,6 +244,13 @@ class _MapScreenState extends State<MapScreen> with SingleTickerProviderStateMix
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
+                    FloatingActionButton(
+                      heroTag: 'vendi',
+                      tooltip: 'Vendi fragen',
+                      onPressed: () => showVendiHelp(context, 'map'),
+                      child: const Vendi(size: 46),
+                    ),
+                    const SizedBox(height: 8),
                     FloatingActionButton.small(
                       heroTag: 'locate',
                       tooltip: 'Mein Standort',

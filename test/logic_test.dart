@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:vendifind/art.dart';
 import 'package:vendifind/demo_data.dart';
 import 'package:vendifind/main.dart';
 import 'package:vendifind/models.dart';
@@ -125,7 +126,7 @@ void main() {
   });
 
   testWidgets('App startet und die vier Reiter sind erreichbar', (tester) async {
-    SharedPreferences.setMockInitialValues({'autoLoad': false});
+    SharedPreferences.setMockInitialValues({'autoLoad': false, 'introSeen': true});
     final state = AppState();
     await state.load();
     await tester.pumpWidget(AppScope(state: state, child: const VendifindApp()));
@@ -135,5 +136,31 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
     }
     expect(find.text('Testversion'), findsOneWidget);
+  });
+
+  test('Symbolbild passt zum Produktnamen', () {
+    expect(productKind('Wasser 0,5 l', Category.snack), ProductKind.bottle);
+    expect(productKind('10 Eier', Category.food), ProductKind.egg);
+    expect(productKind('Schokoriegel', Category.snack), ProductKind.bar);
+    expect(productKind('Irgendwas', Category.atm), ProductKind.coin);
+  });
+
+  testWidgets('Vendi führt beim ersten Start ein und hilft danach', (tester) async {
+    SharedPreferences.setMockInitialValues({'autoLoad': false});
+    final state = AppState();
+    await state.load();
+    await tester.pumpWidget(AppScope(state: state, child: const VendifindApp()));
+    await tester.pump();
+    expect(find.text('Hallo, ich bin Vendi!'), findsOneWidget);
+    await tester.tap(find.text('Überspringen'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(state.introSeen, true);
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Favoriten'));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.tap(find.byTooltip('Vendi fragen').hitTestable());
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Wie speichere ich einen Automaten?'), findsOneWidget);
   });
 }

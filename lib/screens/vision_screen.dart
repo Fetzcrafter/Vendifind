@@ -4,6 +4,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../art.dart';
 import '../design.dart';
 import '../models.dart';
 
@@ -161,7 +162,7 @@ class _OfferCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(offer.category.icon),
+                ProductArt(name: offer.name, category: offer.category, size: 56),
                 const SizedBox(width: 10),
                 Expanded(
                     child: Text('${offer.name} · ${offer.price}',
