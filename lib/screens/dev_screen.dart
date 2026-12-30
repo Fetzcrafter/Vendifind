@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../state.dart';
 import '../widgets.dart';
 import 'demo_screens.dart';
+import 'vision_screen.dart';
 
 class DevPasswordDialog extends StatefulWidget {
   const DevPasswordDialog({super.key});
@@ -84,6 +85,18 @@ class DevScreen extends StatelessWidget {
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.push(
                   context, MaterialPageRoute<void>(builder: (_) => const AgeProofDemo())),
+            ),
+          SwitchListTile(
+            title: const Text('Vision: Überraschungstüten, Geschmack, Stempel (Demo)'),
+            value: state.demoVision,
+            onChanged: (v) => state.setFlag('demoVision', v),
+          ),
+          if (state.demoVision)
+            ListTile(
+              title: const Text('Vision-Demo öffnen'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(
+                  context, MaterialPageRoute<void>(builder: (_) => const VisionScreen())),
             ),
           const Divider(),
           SwitchListTile(

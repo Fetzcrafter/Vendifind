@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../art.dart';
+import '../mascot.dart';
 import '../models.dart';
 import '../state.dart';
 import '../widgets.dart';
@@ -41,7 +43,13 @@ class _SuggestScreenState extends State<SuggestScreen> {
       source: Source.user,
       description: _description.text.trim(),
     ));
-    showMessage(context, 'Gespeichert, nur auf diesem Gerät.');
+    showMessage(
+        context,
+        state.serverUrl.isEmpty
+            ? 'Gespeichert, nur auf diesem Gerät.'
+            : state.serverAccounts && state.token.isEmpty
+                ? 'Gespeichert. Zum Teilen im Profil anmelden.'
+                : 'Gespeichert, wird an den Server gesendet.');
     Navigator.pop(context);
   }
 
@@ -52,7 +60,7 @@ class _SuggestScreenState extends State<SuggestScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text('Karte verschieben, bis der Pin am richtigen Ort steht.'),
+          const VendiSays('Verschiebe die Karte, bis der Pin am richtigen Ort steht.', size: 52),
           const SizedBox(height: 8),
           SizedBox(
             height: 260,
@@ -91,6 +99,8 @@ class _SuggestScreenState extends State<SuggestScreen> {
             children: [
               for (final c in Category.values)
                 ChoiceChip(
+                  avatar: ProductArt(artForCategory(c), size: 24),
+                  showCheckmark: false,
                   label: Text(c.label),
                   selected: _category == c,
                   onSelected: (_) => setState(() => _category = c),

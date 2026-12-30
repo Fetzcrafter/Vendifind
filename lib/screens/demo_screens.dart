@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../art.dart';
 import '../models.dart';
 import '../state.dart';
 import '../widgets.dart';
@@ -62,6 +63,7 @@ class _PreorderDemoState extends State<PreorderDemo> {
             for (var i = 0; i < products.length; i++)
               Card(
                 child: ListTile(
+                  leading: ProductArt(artFor(products[i].name), size: 48),
                   title: Text(products[i].name),
                   subtitle: Text(formatPrice(products[i].price)),
                   trailing: Row(
