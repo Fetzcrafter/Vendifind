@@ -1,0 +1,95 @@
+name: Server bauen
+
+on:
+  push:
+    branches: [main, 'claude/**', 'codex/**', 'opencode/**']
+    paths: ['server/**', 'server_app/**', 'ci/**', '.github/workflows/server.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS-Rechner sind oft lange belegt, deshalb nur beim Start von Hand.
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+      - run: dart pub get
+      # Ordner mit Programm und SQLite-Bibliothek (dart compile exe kann das nicht).
+      - run: dart build cli -t bin/server.dart -o out
+      - name: Kurz starten, abfragen und packen
+        run: |
+          ./out/bundle/bin/server* --host 127.0.0.1 --port 8099 --data "$RUNNER_TEMP/test.db" &
+          pid=$!
+          curl -sf --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8099/health
+          kill $pid
+          case "$RUNNER_OS" in
+            Windows) 7z a vendifind-server-windows.zip ./out/bundle ;;
+            macOS) tar czf vendifind-server-macos.tar.gz -C out bundle ;;
+            *) tar czf vendifind-server-linux.tar.gz -C out bundle ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vendifind-server-${{ runner.os }}
+          path: server/vendifind-server-*
+
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ANDROID_USER_HOME: /home/runner/.android
+      VERSION: 0.1.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Server-App bauen
+        working-directory: server_app
+        run: |
+          flutter create --platforms=android --org de.fetzcrafter --project-name vendifind_server_app .
+          rm -rf test
+          python3 ../ci/prepare_server_android.py
+          mkdir -p "$ANDROID_USER_HOME"
+          cp ../ci/test-signing.keystore "$ANDROID_USER_HOME/debug.keystore"
+          flutter pub get
+          (cd ../server && dart pub get)
+          flutter analyze --no-fatal-infos --no-fatal-warnings
+          flutter build apk --release --build-name="$VERSION" --build-number="${{ github.run_number }}"
+          cp build/app/outputs/flutter-apk/app-release.apk "vendifind-server-$VERSION.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-apk
+          path: server_app/vendifind-server-*.apk
+
+  release:
+    needs: [build, apk]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "server-test-${{ github.run_number }}" dist/* \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "Server-Testversion ${{ github.run_number }}" \
+            --notes "Test-Server ohne Anmeldung, nur im eigenen Netz betreiben. Archiv entpacken und bundle/bin/server starten. Die APK ist der Server als Android-App."
