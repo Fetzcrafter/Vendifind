@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
 
+import 'design.dart';
 import 'models.dart';
 import 'state.dart';
 
@@ -13,7 +16,16 @@ void showMessage(BuildContext context, String text) {
     ..showSnackBar(SnackBar(content: Text(text)));
 }
 
-String errorText(Object e) => e.toString().replaceFirst('Exception: ', '');
+String errorText(Object e) {
+  final text = e.toString();
+  if (e is TimeoutException) {
+    return 'Keine Antwort (Zeitüberschreitung). Server an, gleiches WLAN, Adresse richtig?';
+  }
+  if (text.contains('SocketException') || text.contains('Connection refused')) {
+    return 'Nicht erreichbar. Internet oder WLAN und die Server-Adresse prüfen.';
+  }
+  return text.replaceFirst('Exception: ', '');
+}
 
 String formatDistance(double meters) => meters < 1000
     ? '${meters.round()} m'
@@ -24,7 +36,7 @@ String formatPrice(double price) => '${price.toStringAsFixed(2).replaceAll('.', 
 String sourceLabel(Machine m) => switch (m.source) {
       Source.demo => 'Beispieldaten',
       Source.osm => 'OpenStreetMap',
-      Source.user => 'Eigener Vorschlag (nur auf diesem Gerät)',
+      Source.user => 'Vorschlag von Nutzern (ungeprüft)',
     };
 
 String statusLine(AppState state, Machine m) {
@@ -113,18 +125,18 @@ class MachineTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
-    return Card(
-      child: ListTile(
-        onTap: onTap,
-        leading: CircleAvatar(
-          backgroundColor: machine.category.color,
-          foregroundColor: Colors.black,
-          child: Icon(machine.category.icon),
+    final open = state.reports.containsKey(machine.id) ? null : machine.isOpen(DateTime.now());
+    return DropIn(
+      key: ValueKey('drop-${machine.id}'),
+      child: Card(
+        child: ListTile(
+          onTap: onTap,
+          leading: MachinePin(category: machine.category, open: open),
+          title: Text(machine.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Text('${statusLine(state, machine)}\n${sourceLabel(machine)}'),
+          isThreeLine: true,
+          trailing: trailing,
         ),
-        title: Text(machine.name),
-        subtitle: Text('${statusLine(state, machine)}\n${sourceLabel(machine)}'),
-        isThreeLine: true,
-        trailing: trailing,
       ),
     );
   }
