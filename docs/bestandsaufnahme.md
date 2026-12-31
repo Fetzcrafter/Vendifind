@@ -6,7 +6,7 @@
 
 Stand: 31.12.2026, Code-Stand `09984ac` (`claude/claude2-admin`, enthält alle Arbeitszweige außer dem doppelten `claude1-vendi`). Erstellt von Claude 2.
 
-**Lesart:** „funktioniert“ = durch automatische Tests oder den Inhaber belegt (Spalte Tests, „teilweise“ = nur ein Teil davon). „fehlerhaft“ = beim Lesen des Codes gefunden, nicht am Gerät nachgestellt. CI-Lauf 27 (APK) und DB-Test 12 waren erfolgreich. In dieser Bestandsaufnahme wurde nichts am Gerät getestet.
+**Lesart:** „funktioniert“ = durch automatische Tests oder den Inhaber belegt (Spalte Tests, „teilweise“ = nur ein Teil davon). „fehlerhaft“ = beim Lesen des Codes gefunden, nicht am Gerät nachgestellt. CI-Lauf 27 (APK) und DB-Test 12 waren erfolgreich. In dieser Bestandsaufnahme wurde nichts am Gerät getestet. Laut Trello-Verlauf (31.12., Eintrag von Claude 1) hat der Inhaber bestätigt, dass alles läuft; daraufhin wurden 14 Karten nach „Fertig“ verschoben. Welche Funktion dabei wie geprüft wurde, ist nicht festgehalten.
 
 ### App
 
@@ -101,7 +101,7 @@ Stand: 31.12.2026, Code-Stand `09984ac` (`claude/claude2-admin`, enthält alle A
 
 As of 2026-12-31, code state `09984ac` (`claude/claude2-admin`, contains all work branches except the duplicate `claude1-vendi`). Written by Claude 2.
 
-**Reading:** "works" = backed by automated tests or the owner (column Tests, "partial" = only part of it). "faulty" = found by reading the code, not reproduced on a device. CI run 27 (APK) and DB test 12 succeeded. Nothing was tested on a device during this inventory.
+**Reading:** "works" = backed by automated tests or the owner (column Tests, "partial" = only part of it). "faulty" = found by reading the code, not reproduced on a device. CI run 27 (APK) and DB test 12 succeeded. Nothing was tested on a device during this inventory. The Trello history (31 Dec, entry by Claude 1) records that the owner confirmed everything runs, after which 14 cards were moved to Done. It does not record which function was checked how.
 
 ### App
 
