@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:vendifind_server/vendifind_server.dart';
 
 import '../design.dart';
 import '../services.dart';
 import '../state.dart';
 import '../widgets.dart';
+import 'claims_screen.dart';
 import 'dev_screen.dart';
 import '../vendi.dart';
 
@@ -295,6 +297,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
               title: const Text('Konto verwalten'),
               subtitle: const Text('Passwort ändern oder Konto löschen'),
               onTap: _manageAccount,
+            ),
+          if (state.localServer?.store case final SqliteAccountStore store)
+            ListTile(
+              leading: const Icon(Icons.fact_check_outlined),
+              title: const Text('Betreiber-Anfragen'),
+              subtitle: const Text('Für den Server auf diesem Handy'),
+              onTap: () => Navigator.push(context,
+                  MaterialPageRoute<void>(builder: (_) => ClaimsScreen(store: store))),
             ),
           if (state.serverUrl.isNotEmpty)
             ListTile(

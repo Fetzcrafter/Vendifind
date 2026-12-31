@@ -119,6 +119,37 @@ class _ServerPageState extends State<ServerPage> {
             for (final a in _addresses)
               ListTile(leading: const Icon(Icons.wifi), title: SelectableText(a)),
           ],
+          if (_server?.store case final SqliteAccountStore store) ...[
+            ListTile(
+              title: const Text('Betreiber-Anfragen'),
+              subtitle: const Text('Nur bestätigen, wenn du die Person geprüft hast.'),
+              trailing: IconButton(
+                  tooltip: 'Neu laden',
+                  onPressed: () => setState(() {}),
+                  icon: const Icon(Icons.refresh)),
+            ),
+            for (final c in store.claims())
+              Card(
+                child: ListTile(
+                  title: Text('${c['name']}'),
+                  subtitle: Text('${c['email']}\n${c['note']}\n'
+                      '${c['status'] == 'approved' ? 'Bestätigt' : 'Wartet'}'),
+                  isThreeLine: true,
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (c['status'] != 'approved')
+                      IconButton(
+                          tooltip: 'Bestätigen',
+                          icon: const Icon(Icons.check),
+                          onPressed: () =>
+                              setState(() => store.decideClaim(c['id'] as int, true))),
+                    IconButton(
+                        tooltip: 'Ablehnen oder entziehen',
+                        icon: const Icon(Icons.close),
+                        onPressed: () => setState(() => store.decideClaim(c['id'] as int, false))),
+                  ]),
+                ),
+              ),
+          ],
           const Padding(
             padding: EdgeInsets.all(16),
             child: Text('Unverschlüsselt. Nur im eigenen WLAN benutzen.'),

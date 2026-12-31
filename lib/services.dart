@@ -295,6 +295,9 @@ class DetailApi {
       _send('POST', 'machines/$machine/confirm', json: <String, dynamic>{});
   Future<void> setStatus(String machine, String kind) =>
       _send('POST', 'machines/$machine/status', json: {'kind': kind});
+  Future<void> claim(String machine, String name, String note) =>
+      _send('POST', 'machines/$machine/claim', json: {'name': name, 'note': note});
+  Future<void> deleteProduct(int id) => _send('DELETE', 'products/$id');
   Future<List<String>> favorites() async =>
       ((await _send('GET', 'favorites'))['favorites'] as List).cast<String>();
   Future<void> setFavorite(String machine, bool on) =>

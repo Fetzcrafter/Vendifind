@@ -72,6 +72,51 @@ class _ServerDetailsState extends State<ServerDetails> {
     if (p != null) await _run(() => widget.api.addProduct(widget.machine.id, p.name, p.price));
   }
 
+  Future<void> _claim() async {
+    var note = '';
+    final send = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Das ist mein Automat'),
+        content: TextField(
+          maxLength: 200,
+          maxLines: 3,
+          onChanged: (v) => note = v,
+          decoration: const InputDecoration(
+              labelText: 'Woran erkennt man das?',
+              helperText: 'Der Server-Inhaber sieht diesen Text und deine E-Mail.',
+              helperMaxLines: 2),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false), child: const Text('Abbrechen')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true), child: const Text('Anfragen')),
+        ],
+      ),
+    );
+    if (send == true && mounted) {
+      await _run(() => widget.api.claim(widget.machine.id, widget.machine.name, note));
+    }
+  }
+
+  Future<void> _removePrice(Map<String, dynamic> p) async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Preis entfernen?'),
+        content: Text('${p['name']}'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false), child: const Text('Abbrechen')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true), child: const Text('Entfernen')),
+        ],
+      ),
+    );
+    if (yes == true && mounted) await _run(() => widget.api.deleteProduct(p['id'] as int));
+  }
+
   Future<void> _addPhoto() async {
     if (!widget.canShare) return _run(() async {});
     final source = await showModalBottomSheet<ImageSource>(
@@ -165,12 +210,18 @@ class _ServerDetailsState extends State<ServerDetails> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         LoadingBar(busy: _busy),
+        if (data['operator']?['verified'] == true)
+          const Chip(avatar: Icon(Icons.verified, size: 18), label: Text('Betreiber bestätigt')),
         for (final p in products)
           Card(
             child: ListTile(
               leading: ProductArt(name: p['name'] as String, category: widget.machine.category),
               title: Text('${p['name']} · ${formatPrice((p['price'] as num).toDouble())}'),
-              subtitle: const Text('Vom Server'),
+              subtitle: Text([
+                p['operator'] == true ? 'Vom Betreiber' : 'Vom Server',
+                if (p['removable'] == true) 'antippen zum Entfernen',
+              ].join(' · ')),
+              onTap: p['removable'] == true ? () => _removePrice(p) : null,
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -185,6 +236,17 @@ class _ServerDetailsState extends State<ServerDetails> {
           icon: const Icon(Icons.add),
           label: const Text('Produkt oder Preis teilen'),
         ),
+        // Nur mit Konto, und nur wenn der Server Anfragen kennt.
+        if (widget.api.token.isNotEmpty && data['operator'] != null)
+          switch (data['operator']['mine']) {
+            'approved' => const Text('Du pflegst diesen Automaten als Betreiber.'),
+            'pending' => const Text('Deine Betreiber-Anfrage wartet auf Bestätigung.'),
+            _ => TextButton.icon(
+                onPressed: _claim,
+                icon: const Icon(Icons.storefront_outlined),
+                label: const Text('Das ist mein Automat'),
+              ),
+          },
         if (confirmations > 0)
           Padding(
             padding: const EdgeInsets.only(top: 8),

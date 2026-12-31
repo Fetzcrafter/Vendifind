@@ -19,7 +19,7 @@ export 'photo.dart';
 export 'shop.dart';
 export 'store.dart';
 
-const serverVersion = '0.5.0';
+const serverVersion = '0.6.0';
 
 /// Muss zu den Kategorien der App passen (wird dort getestet).
 const categories = {
@@ -210,6 +210,14 @@ class VendifindServer {
         }
         d.setStatus(machine, voter, kind as String);
         await _send(request, 200, {'ok': true});
+      } else if (post && path[2] == 'claim' && store is ClaimStore) {
+        final voter = await _requireVoter(request);
+        final body = await _body(request);
+        final name = _text(body, 'name', 60);
+        final note = _text(body, 'note', 200);
+        if (note.isEmpty) throw Rejected(400, 'Bitte kurz begründen.');
+        (store as ClaimStore).requestClaim(machine, voter, name, note);
+        await _send(request, 201, {'ok': true});
       } else if (post && path[2] == 'photos') {
         final voter = await _requireVoter(request);
         if (request.headers.contentType?.mimeType != 'image/jpeg') {
@@ -243,7 +251,10 @@ class VendifindServer {
 
     final number = path.length >= 2 ? int.tryParse(path[1]) : null;
     if (number == null) return false;
-    if (post && path.length == 3 && path[0] == 'products' && path[2] == 'vote') {
+    if (method == 'DELETE' && path.length == 2 && path[0] == 'products') {
+      final voter = await _requireVoter(request);
+      if (!d.deleteProduct(number, voter)) throw Rejected(404, 'Preis nicht entfernbar.');
+    } else if (post && path.length == 3 && path[0] == 'products' && path[2] == 'vote') {
       final voter = await _requireVoter(request);
       final value = (await _body(request))['value'];
       if (value != 1 && value != 0 && value != -1) throw Rejected(400, 'value ist ungültig.');

@@ -141,6 +141,39 @@ void main() {
     await expectLater(a.addPhoto('osm-1', [1, 2, 3]), throwsA(isA<ServerError>()));
   });
 
+  test('Betreiber: anfragen, bestätigen, Preise pflegen, Konto löschen', () async {
+    await server.stop();
+    final store = SqliteAccountStore(File('${dir.path}/b.db'));
+    server = VendifindServer.withStore(store);
+    await server.start(address: InternetAddress.loopbackIPv4, port: 0);
+    url = 'http://127.0.0.1:${server.port}';
+    const password = 'ein-langes-passwort';
+    final wirt = await authenticate(url, 'wirt@example.org', password, register: true);
+    final a = DetailApi(url, token: wirt);
+    final b = DetailApi(url,
+        token: await authenticate(url, 'gast@example.org', password, register: true));
+
+    await b.addProduct('osm-5', 'Cola', 3);
+    await a.claim('osm-5', 'Hofautomat', 'Steht auf meinem Hof');
+    var details = await a.details('osm-5');
+    expect([details['operator']['mine'], details['operator']['verified']], ['pending', false]);
+    final foreign = (details['products'] as List).single['id'] as int;
+    await expectLater(a.deleteProduct(foreign), throwsA(isA<ServerError>()));
+
+    expect(store.claims().single['email'], 'wirt@example.org');
+    expect(store.decideClaim(store.claims().single['id'] as int, true), true);
+    await a.addProduct('osm-5', 'Eier', 3.5);
+    details = await b.details('osm-5');
+    expect((details['products'] as List).map((p) => p['operator']), [true, false]);
+    expect(details['operator']['verified'], true);
+    await a.deleteProduct(foreign);
+    expect((await b.details('osm-5'))['products'], hasLength(1));
+
+    await deleteServerAccount(url, wirt, password);
+    expect(store.claims(), isEmpty);
+    expect((await b.details('osm-5'))['operator']['verified'], false);
+  });
+
   test('Passwort ändern und Konto löschen', () async {
     await server.stop();
     server = VendifindServer.withStore(SqliteAccountStore(File('${dir.path}/v.db')));

@@ -57,6 +57,7 @@ abstract class DetailStore {
   bool vote(int product, String voter, int value);
   void confirm(String machine, String voter);
   void setStatus(String machine, String voter, String kind);
+  bool deleteProduct(int id, String voter);
   List<String> favorites(String voter);
   void setFavorite(String voter, String machine, bool on);
   int addPhoto(String machine, String voter, Uint8List data);
@@ -114,6 +115,10 @@ class SqliteStore extends Store implements DetailStore {
       create table if not exists status (
         machine_id text not null, voter text not null, kind text not null, at integer not null,
         primary key (machine_id, voter));
+      create table if not exists claims (
+        id integer primary key autoincrement, machine_id text not null, user_id text not null,
+        name text not null, note text not null, status text not null, at integer not null,
+        unique (machine_id, user_id));
       create table if not exists favorites (
         voter text not null, machine_id text not null, primary key (voter, machine_id));
       create table if not exists photos (
@@ -194,11 +199,14 @@ class SqliteStore extends Store implements DetailStore {
   @override
   Map<String, dynamic> details(String machine, String? voter) {
     final products = _db.select('''
-      select p.id, p.name, p.cents,
+      select p.id, p.name, p.cents, p.created_by = ? as own,
+        exists (select 1 from claims c where c.machine_id = p.machine_id
+          and c.user_id = p.created_by and c.status = 'approved') as operator,
         (select count(*) from votes v where v.product_id = p.id and v.value = 1) as up,
         (select count(*) from votes v where v.product_id = p.id and v.value = -1) as down,
         coalesce((select value from votes v where v.product_id = p.id and v.voter = ?), 0) as mine
-      from products p where p.machine_id = ? order by p.id limit 200''', [voter, machine]);
+      from products p where p.machine_id = ? order by operator desc, p.id limit 200''',
+        [voter, voter, machine]);
     final confirmed = _db.select(
         'select count(*) as n, max(at) as last, max(voter = ?) as mine '
         'from confirmations where machine_id = ?',
@@ -222,6 +230,7 @@ class SqliteStore extends Store implements DetailStore {
     final own = _db.select(
         'select kind from status where machine_id = ? and voter = ?', [machine, voter]);
     return {
+      'operator': _operator(machine, voter),
       'status': {
         'count': problems.length,
         'kind': problems.isEmpty ? null : problems.first['kind'],
@@ -237,6 +246,8 @@ class SqliteStore extends Store implements DetailStore {
             'up': p['up'],
             'down': p['down'],
             'mine': p['mine'],
+            'operator': p['operator'] == 1,
+            'removable': p['own'] == 1 || _isOperator(machine, voter),
           }
       ],
       'confirmations': {
@@ -295,6 +306,34 @@ class SqliteStore extends Store implements DetailStore {
     }
   }
 
+  bool _isOperator(String machine, String? voter) => _db.select(
+      "select 1 from claims where machine_id = ? and user_id = ? and status = 'approved'",
+      [machine, voter]).isNotEmpty;
+
+  /// Ob der Automat einen bestätigten Betreiber hat und wie weit die eigene Anfrage ist.
+  Map<String, dynamic> _operator(String machine, String? voter) {
+    final own = _db.select(
+        'select status from claims where machine_id = ? and user_id = ?', [machine, voter]);
+    return {
+      'verified': _db.select("select 1 from claims where machine_id = ? and status = 'approved'",
+          [machine]).isNotEmpty,
+      'mine': own.isEmpty ? '' : own.first['status'],
+    };
+  }
+
+  /// Eigenen Preis entfernen; bestätigte Betreiber dürfen alle an ihrem Automaten.
+  @override
+  bool deleteProduct(int id, String voter) {
+    final rows = _db.select('select machine_id, created_by from products where id = ?', [id]);
+    if (rows.isEmpty ||
+        rows.first['created_by'] != voter &&
+            !_isOperator(rows.first['machine_id'] as String, voter)) {
+      return false;
+    }
+    _db.execute('delete from products where id = ?', [id]);
+    return true;
+  }
+
   @override
   List<String> favorites(String voter) => _db
       .select('select machine_id from favorites where voter = ?', [voter])
@@ -351,9 +390,42 @@ class SqliteStore extends Store implements DetailStore {
   }
 }
 
+/// Betreiber-Anfragen. Entschieden wird nur dort, wo der Server läuft, nie über das Netz.
+abstract class ClaimStore {
+  void requestClaim(String machine, String user, String name, String note);
+}
+
 /// Wie [SqliteStore], zusätzlich mit Konten.
-class SqliteAccountStore extends SqliteStore implements AccountStore {
+class SqliteAccountStore extends SqliteStore implements AccountStore, ClaimStore {
   SqliteAccountStore(super.file);
+
+  @override
+  void requestClaim(String machine, String user, String name, String note) {
+    _room('claims', 1000);
+    _db.execute(
+        'insert or ignore into claims (machine_id, user_id, name, note, status, at) '
+        "values (?, ?, ?, ?, 'pending', ?)",
+        [machine, user, name, note, SqliteStore._now()]);
+  }
+
+  /// Offene zuerst.
+  List<Map<String, dynamic>> claims() => [
+        for (final r in _db.select(
+            'select c.id, c.machine_id, c.name, c.note, c.status, a.email from claims c '
+            'join accounts a on a.id = cast(c.user_id as integer) '
+            "order by c.status = 'approved', c.at"))
+          {...r}
+      ];
+
+  /// Ablehnen oder Entziehen löscht die Anfrage. false, wenn es sie nicht gibt.
+  bool decideClaim(int id, bool approve) {
+    _db.execute(
+        approve
+            ? "update claims set status = 'approved' where id = ?"
+            : 'delete from claims where id = ?',
+        [id]);
+    return _db.updatedRows > 0;
+  }
 
   @override
   Future<String?> register(String email, String passwordHash) async {
@@ -414,6 +486,7 @@ class SqliteAccountStore extends SqliteStore implements AccountStore {
         'delete from votes where voter = ?',
         'delete from confirmations where voter = ?',
         'delete from status where voter = ?',
+        'delete from claims where user_id = ?',
         'delete from photo_reports where voter = ?',
         'delete from photo_votes where voter = ?',
         'delete from photos where created_by = ?',

@@ -4,11 +4,26 @@ import 'package:vendifind_server/postgres_store.dart';
 import 'package:vendifind_server/vendifind_server.dart';
 
 /// Start: vendifind-server [--port 8080] [--host 0.0.0.0] [--data daten.db] [--accounts] [--simulator]
+/// Betreiber-Anfragen (nur SQLite mit Konten): --data daten.db --claims | --approve 3 | --reject 3
 /// Mit Konten: VENDIFIND_DB=postgres://vendifind_server@localhost/vendifind und PGPASSWORD.
 Future<void> main(List<String> args) async {
   String option(String name, String fallback) {
     final i = args.indexOf('--$name');
     return i >= 0 && i + 1 < args.length ? args[i + 1] : fallback;
+  }
+
+  if (args.any(const {'--claims', '--approve', '--reject'}.contains)) {
+    final store = SqliteAccountStore(File(option('data', 'vendifind-daten.db')));
+    final approve = args.contains('--approve');
+    if (approve || args.contains('--reject')) {
+      final id = int.tryParse(option(approve ? 'approve' : 'reject', ''));
+      print(id != null && store.decideClaim(id, approve) ? 'Erledigt.' : 'Anfrage unbekannt.');
+    }
+    for (final c in store.claims()) {
+      print('${c['id']}  ${c['status']}  ${c['email']}  ${c['name']}: ${c['note']}');
+    }
+    await store.close();
+    return;
   }
 
   final database = option('database', Platform.environment['VENDIFIND_DB'] ?? '');

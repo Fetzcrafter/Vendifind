@@ -166,6 +166,7 @@ const _faq = <String, List<_Faq>>{
     ('Wie speichere ich einen Automaten?', 'Öffne ihn und tippe oben auf das Herz.'),
   ],
   'detail': [
+    ('Ich betreibe diesen Automaten.', 'Mit Server und Anmeldung kannst du unten auf „Das ist mein Automat“ tippen. Der Server-Inhaber prüft das.'),
     ('Sind die Bilder echt?', 'Alles mit „Symbolbild“ und die kleinen Produktzeichnungen sind gezeichnet. Echte Fotos stehen unter „Fotos“ und kommen von Nutzern.'),
     ('Wie teile ich Preise oder Fotos?', 'Verbinde unter „Profil“ einen Server und melde dich an. Dann erscheinen die Knöpfe zum Teilen.'),
     ('Ein Foto passt nicht.', 'Tippe auf das Foto und dann auf „Melden“. Gute Fotos kannst du mit Daumen hoch nach vorn bringen.'),
