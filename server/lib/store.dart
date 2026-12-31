@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:sqlite3/sqlite3.dart';
 
+import 'admin.dart';
+
 /// Wird als HTTP-Antwort mit [status] zurückgegeben.
 class Rejected implements Exception {
   Rejected(this.status, this.message);
@@ -78,7 +80,7 @@ const _maxReports = 100000;
 const _maxAccounts = 10000;
 
 /// Eingebaute Datenbank (SQLite) in einer Datei, ohne Konten.
-class SqliteStore extends Store implements DetailStore {
+class SqliteStore extends Store implements DetailStore, AdminStore {
   SqliteStore(File file) : _db = _open(file);
 
   final Database _db;
@@ -191,6 +193,69 @@ class SqliteStore extends Store implements DetailStore {
 
   @override
   Future<void> close() async => _db.close();
+
+  List<Map<String, dynamic>> _list(String sql) => [
+        for (final r in _db.select(sql)) {...r}
+      ];
+
+  /// Offene Betreiber-Anfragen; nur mit Konten gibt es welche.
+  List<Map<String, dynamic>> claims() => const [];
+
+  bool decideClaim(int id, bool approve) => false;
+
+  @override
+  Map<String, dynamic> adminData() => {
+        'claims': claims(),
+        'reports': _list('select r.rowid as id, m.name, r.text from reports r '
+            'join machines m on m.id = r.machine_id order by r.at desc limit 100'),
+        'photos': _list('select photo_id as id, count(*) as reports from photo_reports '
+            'group by photo_id order by reports desc limit 50'),
+        'machines': _list('select rowid as "row", name, category, lat, lon from machines '
+            'order by created_at desc limit 100'),
+      };
+
+  @override
+  bool adminAction(String action, int id) {
+    switch (action) {
+      case 'claim-approve':
+        return decideClaim(id, true);
+      case 'claim-reject':
+        return decideClaim(id, false);
+      case 'report-done':
+        _db.execute('delete from reports where rowid = ?', [id]);
+      case 'photo-delete':
+        _db.execute('delete from photos where id = ?', [id]);
+      case 'photo-keep':
+        _db.execute('delete from photo_reports where photo_id = ?', [id]);
+      case 'machine-delete':
+        return _deleteMachine(id);
+      default:
+        return false;
+    }
+    return _db.updatedRows > 0;
+  }
+
+  /// Samt allem, was an der ID hängt. Meldungen, Stimmen löscht die Datenbank mit.
+  bool _deleteMachine(int row) {
+    final found = _db.select('select id from machines where rowid = ?', [row]);
+    if (found.isEmpty) return false;
+    final id = found.first['id'];
+    _db.execute('begin');
+    try {
+      for (final table in ['products', 'photos', 'confirmations', 'status', 'favorites']) {
+        _db.execute('delete from $table where machine_id = ?', [id]);
+      }
+      if (_db.select("select 1 from sqlite_master where name = 'claims'").isNotEmpty) {
+        _db.execute('delete from claims where machine_id = ?', [id]);
+      }
+      _db.execute('delete from machines where id = ?', [id]);
+      _db.execute('commit');
+    } catch (_) {
+      _db.execute('rollback');
+      rethrow;
+    }
+    return true;
+  }
 
   void _room(String table, [int max = _maxDetails]) {
     if (_rows(table) >= max) throw Rejected(507, 'Server ist voll.');
@@ -409,6 +474,7 @@ class SqliteAccountStore extends SqliteStore implements AccountStore, ClaimStore
   }
 
   /// Offene zuerst.
+  @override
   List<Map<String, dynamic>> claims() => [
         for (final r in _db.select(
             'select c.id, c.machine_id, c.name, c.note, c.status, a.email from claims c '
@@ -418,6 +484,7 @@ class SqliteAccountStore extends SqliteStore implements AccountStore, ClaimStore
       ];
 
   /// Ablehnen oder Entziehen löscht die Anfrage. false, wenn es sie nicht gibt.
+  @override
   bool decideClaim(int id, bool approve) {
     _db.execute(
         approve

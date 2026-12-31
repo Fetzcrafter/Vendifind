@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:vendifind_server/postgres_store.dart';
 import 'package:vendifind_server/vendifind_server.dart';
 
-/// Start: vendifind-server [--port 8080] [--host 0.0.0.0] [--data daten.db] [--accounts] [--simulator]
+/// Start: vendifind-server [--port 8080] [--host 0.0.0.0] [--data daten.db] [--accounts] [--simulator] [--admin]
 /// Betreiber-Anfragen (nur SQLite mit Konten): --data daten.db --claims | --approve 3 | --reject 3
 /// Mit Konten: VENDIFIND_DB=postgres://vendifind_server@localhost/vendifind und PGPASSWORD.
 Future<void> main(List<String> args) async {
@@ -44,5 +44,10 @@ Future<void> main(List<String> args) async {
       : 'Mit Konten. Ins Internet nur hinter HTTPS. Beenden mit Strg+C.');
   for (final url in await lanAddresses(server.port)) {
     print('Adresse für die App: $url');
+  }
+  if (args.contains('--admin')) {
+    print(server.store is AdminStore
+        ? 'Verwaltung (nur auf diesem Rechner, Link geheim halten): ${server.enableAdmin()}'
+        : 'Die Verwaltung gibt es noch nicht mit PostgreSQL.');
   }
 }

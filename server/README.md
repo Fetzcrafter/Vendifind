@@ -10,7 +10,13 @@ Zwei Betriebsarten:
 - oder in der App: Profil → Server → „Server auf diesem Handy starten“
 - oder als eigene Android-App `vendifind-server-….apk` (Quelle: `../server_app`), dort auch mit Test-Konten
 
-Optionen: `--port 8080 --host 0.0.0.0 --data vendifind-daten.db --accounts` `--simulator` schaltet den Testautomaten ein.
+Optionen: `--port 8080 --host 0.0.0.0 --data vendifind-daten.db --accounts` `--simulator` schaltet den Testautomaten ein. `--admin` zeigt den Link zur Verwaltung.
+
+## Verwaltung im Browser (`--admin`)
+Betreiber-Anfragen bestätigen, Meldungen abhaken, gemeldete Fotos und falsche Automaten löschen.
+Der Link gilt bis zum Beenden und funktioniert nur im Browser auf dem Server-Rechner (von
+woanders über `ssh -L 8080:127.0.0.1:8080`). Hinter einem Reverse-Proxy `/admin` zusätzlich
+sperren. Nur mit der eingebauten Datenbank, noch nicht mit PostgreSQL.
 
 ## PostgreSQL
 1. PostgreSQL und PostGIS installieren, Datenbank `vendifind` anlegen.

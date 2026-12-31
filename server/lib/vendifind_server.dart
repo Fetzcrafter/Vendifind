@@ -9,11 +9,13 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'admin.dart';
 import 'photo.dart';
 import 'security.dart';
 import 'shop.dart';
 import 'store.dart';
 
+export 'admin.dart' show AdminStore;
 export 'network.dart';
 export 'photo.dart';
 export 'shop.dart';
@@ -56,6 +58,11 @@ class VendifindServer {
 
   /// Kaufen am Automaten; null = abgeschaltet.
   Shop? shop;
+
+  String? _adminKey;
+
+  /// Schaltet die Verwaltung im Browser ein und liefert den Link. Er gilt bis zum Beenden.
+  String enableAdmin() => 'http://127.0.0.1:$port/admin#${_adminKey ??= newToken()}';
 
   final _loginsByEmail = RateLimit(5, const Duration(minutes: 1));
   final _loginsByAddress = RateLimit(30, const Duration(minutes: 10));
@@ -122,6 +129,8 @@ class VendifindServer {
         await _auth(request, path[1]);
       } else if (shop != null && path.isNotEmpty && path[0] == 'shop') {
         await _shop(request, shop!, method, path);
+      } else if (path.isNotEmpty && path[0] == 'admin' && _isLocalAdmin(request)) {
+        await _admin(request, method, path);
       } else if (!await _details(request, method, path)) {
         await _send(request, 404, {'error': 'Unbekannte Adresse.'});
       }
@@ -317,6 +326,65 @@ class VendifindServer {
       return _send(request, 200, order.toJson());
     }
     await _send(request, 404, {'error': 'Unbekannte Adresse.'});
+  }
+
+  /// Nur eingeschaltet und direkt vom selben Rechner. Über einen Reverse-Proxy kommt die
+  /// Anfrage zwar auch von dort, trägt aber X-Forwarded-For oder den fremden Host-Namen.
+  bool _isLocalAdmin(HttpRequest request) =>
+      _adminKey != null &&
+      store is AdminStore &&
+      (request.connectionInfo?.remoteAddress.isLoopback ?? false) &&
+      request.headers.value('x-forwarded-for') == null &&
+      request.headers.value('forwarded') == null &&
+      // Gegen fremde Webseiten, die ihren Namen auf 127.0.0.1 zeigen lassen.
+      const {'127.0.0.1', 'localhost', '::1'}.contains(request.headers.host);
+
+  Future<void> _admin(HttpRequest request, String method, List<String> path) async {
+    final get = method == 'GET', post = method == 'POST';
+    final response = request.response;
+    response.headers
+      ..set('cache-control', 'no-store')
+      ..set('x-content-type-options', 'nosniff')
+      ..set('referrer-policy', 'no-referrer');
+    if (get && path.length == 1) {
+      final nonce = newToken();
+      response.headers
+        ..contentType = ContentType.html
+        ..set(
+            'content-security-policy',
+            "default-src 'none'; script-src 'nonce-$nonce'; style-src 'nonce-$nonce'; "
+                "connect-src 'self'; img-src blob:; base-uri 'none'; form-action 'none'; "
+                "frame-ancestors 'none'");
+      response.write(adminPage(nonce));
+      await response.close();
+      return;
+    }
+    final token = _token(request);
+    if (token == null || tokenHash(token) != tokenHash(_adminKey!)) {
+      throw Rejected(401, 'Kein Zugang.');
+    }
+    final admin = store as AdminStore;
+    if (get && path.length == 2 && path[1] == 'data') {
+      return _send(request, 200, admin.adminData());
+    }
+    if (get && path.length == 3 && path[1] == 'photo' && store is DetailStore) {
+      final data = (store as DetailStore).photo(int.tryParse(path[2]) ?? -1);
+      if (data == null) throw Rejected(404, 'Foto unbekannt.');
+      response
+        ..headers.contentType = ContentType('image', 'jpeg')
+        ..add(data);
+      await response.close();
+      return;
+    }
+    if (post && path.length == 2 && path[1] == 'action') {
+      final body = await _body(request);
+      final id = body['id'];
+      if (id is! int || !admin.adminAction(_text(body, 'action', 20), id)) {
+        throw Rejected(404, 'Eintrag unbekannt.');
+      }
+      return _send(request, 200, {'ok': true});
+    }
+    throw Rejected(404, 'Unbekannte Adresse.');
   }
 
   Future<void> _auth(HttpRequest request, String action) async {

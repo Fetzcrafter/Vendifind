@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -172,6 +173,32 @@ void main() {
     await deleteServerAccount(url, wirt, password);
     expect(store.claims(), isEmpty);
     expect((await b.details('osm-5'))['operator']['verified'], false);
+  });
+
+  test('Verwaltung: nur mit Link, nur direkt vom eigenen Rechner', () async {
+    await uploadMachine(url, machine);
+    await uploadReport(url, machine.id, '<script>alert(1)</script>');
+    Future<http.Response> get(String path, [Map<String, String> headers = const {}]) =>
+        http.get(Uri.parse('$url/$path'), headers: headers);
+    expect((await get('admin')).statusCode, 404);
+
+    final key = Uri.parse(server.enableAdmin()).fragment;
+    final auth = {'Authorization': 'Bearer $key'};
+    expect((await get('admin')).body, isNot(contains(key)));
+    expect((await get('admin/data')).statusCode, 401);
+    expect((await get('admin/data', {...auth, 'X-Forwarded-For': '1.2.3.4'})).statusCode, 404);
+
+    Future<int> act(String action, int id) async => (await http.post(
+            Uri.parse('$url/admin/action'),
+            headers: {...auth, 'Content-Type': 'application/json'},
+            body: '{"action":"$action","id":$id}'))
+        .statusCode;
+    final data = jsonDecode((await get('admin/data', auth)).body) as Map<String, dynamic>;
+    expect((data['reports'] as List).length, 1);
+    expect(await act('report-done', data['reports'][0]['id'] as int), 200);
+    expect(await act('machine-delete', data['machines'][0]['row'] as int), 200);
+    expect(await act('machine-delete', 999), 404);
+    expect(await loadServerMachines(url), isEmpty);
   });
 
   test('Passwort ändern und Konto löschen', () async {
