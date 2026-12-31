@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_background/flutter_background.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:vendifind_server/vendifind_server.dart';
@@ -118,6 +119,12 @@ class _ServerPageState extends State<ServerPage> {
                   title: Text('Kein WLAN gefunden. WLAN einschalten und Server neu starten.')),
             for (final a in _addresses)
               ListTile(leading: const Icon(Icons.wifi), title: SelectableText(a)),
+            ListTile(
+              leading: const Icon(Icons.admin_panel_settings_outlined),
+              title: const Text('Verwaltungslink kopieren'),
+              subtitle: const Text('Nur im Browser dieses Handys. Nicht weitergeben.'),
+              onTap: () => Clipboard.setData(ClipboardData(text: _server!.enableAdmin())),
+            ),
           ],
           if (_server?.store case final SqliteAccountStore store) ...[
             ListTile(
