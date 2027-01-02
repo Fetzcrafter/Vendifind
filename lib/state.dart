@@ -578,9 +578,9 @@ class AppState extends ChangeNotifier {
     materialYou = false;
     reduceAnimations = false;
     introSeen = false;
-    demoPreorder = false;
-    demoAgeProof = false;
-    demoVision = false;
+    _demoPreorder = false;
+    _demoAgeProof = false;
+    _demoVision = false;
     filter
       ..categories = {}
       ..openOnly = false
