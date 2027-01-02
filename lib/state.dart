@@ -69,6 +69,8 @@ class AppState extends ChangeNotifier {
   bool autoLoad = true;
   bool _showDemo = false;
   Set<String> _verified = {};
+  /// Vom verbundenen Server vorgegebene Dienste, sonst die eingebauten.
+  MapServices mapServices = MapServices();
   static const maxCached = 4000;
   static const maxCacheAge = Duration(days: 7);
   Set<String> favorites = {};
@@ -126,6 +128,8 @@ class AppState extends ChangeNotifier {
     reduceAnimations = _prefs.getBool('reduceAnimations') ?? false;
     introSeen = _prefs.getBool('introSeen') ?? false;
     serverUrl = _prefs.getString('serverUrl') ?? '';
+    mapServices =
+        MapServices(jsonDecode(_prefs.getString('mapServices') ?? '{}') as Map<String, dynamic>);
     token = _prefs.getString('token') ?? '';
     accountEmail = _prefs.getString('accountEmail') ?? '';
     serverAccounts = token.isNotEmpty;
@@ -177,6 +181,11 @@ class AppState extends ChangeNotifier {
     ];
   }
 
+  void _setMapServices(Map<String, dynamic> data) {
+    mapServices = MapServices(data);
+    _prefs.setString('mapServices', jsonEncode(data));
+  }
+
   void setServerUrl(String input) {
     final url = normalizeServerUrl(input);
     // Die Anmeldung gilt nur für den Server, bei dem sie entstanden ist.
@@ -184,6 +193,7 @@ class AppState extends ChangeNotifier {
       _setAccount('', '');
       serverAccounts = false;
       serverDetails = false;
+      _setMapServices({});
     }
     serverUrl = url;
     _shared.clear();
@@ -215,9 +225,11 @@ class AppState extends ChangeNotifier {
     }
     final list = await loadServerMachines(server);
     final verified = await verifiedMachines(server);
+    final config = await loadServerConfig(server);
     // Wurde inzwischen ein anderer Server eingetragen, das Ergebnis verwerfen.
     if (server != serverUrl) return 0;
     _verified = verified;
+    _setMapServices(config);
     _shared
       ..clear()
       ..addEntries(list.map((m) => MapEntry(m.id, m)));
@@ -572,6 +584,7 @@ class AppState extends ChangeNotifier {
     _showDemo = false;
     _verified = {};
     dev = null;
+    mapServices = MapServices();
     adult = false;
     center = defaultCenter;
     themeMode = ThemeMode.dark;

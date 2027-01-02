@@ -11,6 +11,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import 'format.dart';
 import 'manage.dart';
 import 'monitoring.dart';
+import 'settings.dart';
 
 void main() => runApp(MaterialApp(
       title: 'Vendifind Server',
@@ -84,7 +85,8 @@ class _ServerPageState extends State<ServerPage> {
         final server = VendifindServer.withStore(
             _accounts ? SqliteAccountStore(file) : SqliteStore(file));
         server.shop = Shop(SimulatedMachine());
-        await server.start();
+        server.config = ServerConfig.load(File('${dir.path}/server.json'));
+        await server.start(port: server.config.port);
         _server = server;
         _background = await _keepAlive(true);
         _addresses = await lanAddresses(server.port);
@@ -101,6 +103,16 @@ class _ServerPageState extends State<ServerPage> {
       _error = '$e';
     }
     if (mounted) setState(() => _busy = false);
+  }
+
+  Future<void> _settings() async {
+    final dir = await getApplicationSupportDirectory();
+    if (!mounted) return;
+    await Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+            builder: (_) =>
+                SettingsPage(file: File('${dir.path}/server.json'), server: _server)));
   }
 
   Widget _overview(BuildContext context) {
@@ -121,6 +133,12 @@ class _ServerPageState extends State<ServerPage> {
           subtitle: const Text('Nötig für Konten und Dev-Rechte. Vor dem Start wählen.'),
           value: _accounts,
           onChanged: server != null || _busy ? null : (v) => setState(() => _accounts = v),
+        ),
+        ListTile(
+          leading: const Icon(Icons.settings_outlined),
+          title: const Text('Einstellungen'),
+          subtitle: const Text('Port, Karten- und Suchdienste'),
+          onTap: _settings,
         ),
         if (_error != null)
           Card(child: ListTile(title: const Text('Fehler'), subtitle: Text(_error!))),

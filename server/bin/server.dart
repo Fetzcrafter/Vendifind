@@ -4,6 +4,7 @@ import 'package:vendifind_server/postgres_store.dart';
 import 'package:vendifind_server/vendifind_server.dart';
 
 /// Start: vendifind-server [--port 8080] [--host 0.0.0.0] [--data daten.db] [--accounts] [--simulator] [--admin]
+///        [--config vendifind-server.json]  (port, tileUrl, searchUrl, overpassUrl, attribution)
 /// Betreiber-Anfragen (Konten nötig): --data daten.db --claims | --approve 3 | --reject 3
 /// Dev-Rechte: --data daten.db --devices | --grant 1 --rights test,debug [--days 7] | --revoke 1
 /// Mit Konten: VENDIFIND_DB=postgres://vendifind_server@localhost/vendifind und PGPASSWORD.
@@ -65,7 +66,10 @@ Future<void> main(List<String> args) async {
     server = VendifindServer.withStore(await accountStore());
   }
   if (args.contains('--simulator')) server.shop = Shop(SimulatedMachine());
-  await server.start(address: option('host', '0.0.0.0'), port: int.parse(option('port', '8080')));
+  server.config = ServerConfig.load(File(option('config', 'vendifind-server.json')));
+  await server.start(
+      address: option('host', '0.0.0.0'),
+      port: int.parse(option('port', '${server.config.port}')));
   print('Vendifind-Server läuft auf Port ${server.port}.');
   print(database.isEmpty && !args.contains('--accounts')
       ? 'Ohne Anmeldung – nur im eigenen Netz betreiben. Beenden mit Strg+C.'

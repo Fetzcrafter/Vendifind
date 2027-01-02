@@ -5,6 +5,8 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
+import 'package:vendifind_server/config.dart';
+
 import 'models.dart';
 
 // Nur für die Testversion: öffentliche OpenStreetMap-Dienste, sparsam genutzt.
@@ -38,14 +40,50 @@ String osmCellOf(LatLng p) =>
   );
 }
 
-Future<List<Machine>> loadOsmMachines(double south, double west, double north, double east) async {
+/// Fremde Dienste für Karte, Suche und Automaten. Ein verbundener Server kann andere
+/// vorgeben, damit dafür keine neue App nötig ist.
+class MapServices {
+  MapServices([Map<String, dynamic> data = const {}])
+      : tileUrl = _service(data, 'tileUrl', 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'),
+        searchUrl =
+            _service(data, 'searchUrl', 'https://nominatim.openstreetmap.org/search'),
+        overpassUrl =
+            _service(data, 'overpassUrl', 'https://overpass-api.de/api/interpreter'),
+        attribution = data['attribution'] is String ? data['attribution'] as String : '';
+
+  final String tileUrl, searchUrl, overpassUrl, attribution;
+
+  /// Auch hier geprüft: Dem Server wird nicht blind geglaubt.
+  static String _service(Map<String, dynamic> data, String key, String fallback) {
+    final value = data[key];
+    return value is String && checkService(key, value) == null ? value : fallback;
+  }
+
+  String get credit => [
+        'OpenStreetMap-Mitwirkende',
+        if (attribution.isNotEmpty && attribution.length <= 100) attribution
+      ].join(' · ');
+}
+
+/// Leer, wenn der Server nichts vorgibt oder das noch nicht kennt.
+Future<Map<String, dynamic>> loadServerConfig(String server) async {
+  try {
+    return await DetailApi(server)._send('GET', 'config');
+  } on ServerError catch (e) {
+    if (e.status == 404) return {};
+    rethrow;
+  }
+}
+
+Future<List<Machine>> loadOsmMachines(double south, double west, double north, double east,
+    {MapServices? services}) async {
   final box = '($south,$west,$north,$east)';
   final query = '[out:json][timeout:25];'
       '(node["amenity"="vending_machine"]$box;node["amenity"="atm"]$box;'
       'nwr["shop"="vending_machine"]$box;nwr["shop"]["opening_hours"="24/7"]$box;);'
       'out center $osmLimit;';
   final res = await http.post(
-    Uri.parse('https://overpass-api.de/api/interpreter'),
+    Uri.parse((services ?? MapServices()).overpassUrl),
     headers: {'User-Agent': _userAgent},
     body: {'data': query},
   ).timeout(const Duration(seconds: 30));
@@ -92,9 +130,15 @@ List<Machine> parseOsm(Map<String, dynamic> data) {
   return result;
 }
 
-Future<LatLng?> searchPlace(String text) async {
-  final uri = Uri.https('nominatim.openstreetmap.org', '/search',
-      {'q': text, 'format': 'json', 'limit': '1', 'accept-language': 'de'});
+Future<LatLng?> searchPlace(String text, {MapServices? services}) async {
+  final base = Uri.parse((services ?? MapServices()).searchUrl);
+  final uri = base.replace(queryParameters: {
+    ...base.queryParameters,
+    'q': text,
+    'format': 'json',
+    'limit': '1',
+    'accept-language': 'de',
+  });
   final res = await http
       .get(uri, headers: {'User-Agent': _userAgent}).timeout(const Duration(seconds: 15));
   if (res.statusCode != 200) {

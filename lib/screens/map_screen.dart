@@ -120,7 +120,8 @@ class _MapScreenState extends State<MapScreen> with SingleTickerProviderStateMix
     var ok = false;
     try {
       final (south, west, north, east) = osmBounds(cells);
-      final list = await loadOsmMachines(south, west, north, east);
+      final list = await loadOsmMachines(south, west, north, east,
+          services: state.mapServices);
       // Auch die Kacheln dazwischen sind jetzt geladen.
       state.storeOsm(list,
           cells: osmCells(south + osmCell / 2, west + osmCell / 2, north - osmCell / 2,
@@ -176,7 +177,7 @@ class _MapScreenState extends State<MapScreen> with SingleTickerProviderStateMix
           ),
           children: [
             TileLayer(
-              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+              urlTemplate: state.mapServices.tileUrl,
               userAgentPackageName: 'de.fetzcrafter.vendifind',
               tileBuilder: Theme.of(context).brightness == Brightness.dark
                   ? darkModeTileBuilder
@@ -200,7 +201,7 @@ class _MapScreenState extends State<MapScreen> with SingleTickerProviderStateMix
                 for (final c in clusters) _marker(c, state),
               ],
             ),
-            const SimpleAttributionWidget(source: Text('OpenStreetMap-Mitwirkende')),
+            SimpleAttributionWidget(source: Text(state.mapServices.credit)),
           ],
         ),
         SafeArea(

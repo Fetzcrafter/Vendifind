@@ -31,7 +31,7 @@ class _SearchScreenState extends State<SearchScreen> {
     final state = AppScope.of(context);
     setState(() => _busy = true);
     try {
-      final target = await searchPlace(value.trim());
+      final target = await searchPlace(value.trim(), services: state.mapServices);
       if (!mounted) return;
       if (target == null) {
         showMessage(context, 'Nichts gefunden.');

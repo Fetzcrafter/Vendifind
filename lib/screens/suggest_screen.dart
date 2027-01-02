@@ -80,10 +80,11 @@ class _SuggestScreenState extends State<SuggestScreen> {
                   ),
                   children: [
                     TileLayer(
-                      urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                      urlTemplate: AppScope.of(context).mapServices.tileUrl,
                       userAgentPackageName: 'de.fetzcrafter.vendifind',
                     ),
-                    const SimpleAttributionWidget(source: Text('OpenStreetMap-Mitwirkende')),
+                    SimpleAttributionWidget(
+                        source: Text(AppScope.of(context).mapServices.credit)),
                   ],
                 ),
                 const IgnorePointer(

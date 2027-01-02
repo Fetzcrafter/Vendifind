@@ -10,6 +10,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'admin.dart';
+import 'config.dart';
 import 'dev.dart';
 import 'monitor.dart';
 import 'photo.dart';
@@ -18,6 +19,7 @@ import 'shop.dart';
 import 'store.dart';
 
 export 'admin.dart' show AdminStore;
+export 'config.dart';
 export 'dev.dart';
 export 'monitor.dart';
 export 'network.dart';
@@ -67,6 +69,9 @@ class VendifindServer {
   bool openShop = false;
 
   final monitor = Monitor();
+
+  /// Änderungen wirken sofort, nur der Port erst beim nächsten Start.
+  ServerConfig config = ServerConfig();
 
   String? _adminKey;
 
@@ -144,6 +149,8 @@ class VendifindServer {
           'details': store is DetailStore,
           'shop': shop != null,
         });
+      } else if (method == 'GET' && path.length == 1 && path[0] == 'config') {
+        await _send(request, 200, config.publicJson());
       } else if (method == 'GET' && path.length == 1 && path[0] == 'machines') {
         final list = await store.list(_box(request.uri.queryParameters));
         await _send(request, 200, {'machines': list});
