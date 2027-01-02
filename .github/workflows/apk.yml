@@ -36,6 +36,9 @@ jobs:
 
       - name: Android-Projekt erzeugen, testen, bauen
         id: build
+        env:
+          KEYSTORE_B64: ${{ secrets.VENDIFIND_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.VENDIFIND_KEYSTORE_PASSWORD }}
         run: |
           set -eo pipefail
           exec > >(tee "$RUNNER_TEMP/build.log") 2>&1
@@ -56,6 +59,18 @@ jobs:
           flutter build apk --release --build-name="$VERSION" \
             --build-number="${{ github.run_number }}" --dart-define=APP_VERSION="$VERSION"
           cp build/app/outputs/flutter-apk/app-release.apk "vendifind-$VERSION.apk"
+          APK="vendifind-$VERSION.apk"
+          # Eigener Schlüssel aus den GitHub-Secrets; ohne ihn bleibt es beim alten Testschlüssel.
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" sign \
+              --ks "$RUNNER_TEMP/release.jks" --ks-key-alias vendifind \
+              --ks-pass env:KEYSTORE_PASSWORD "$APK"
+            rm "$RUNNER_TEMP/release.jks"
+            echo "Mit eigenem Schlüssel signiert."
+          else
+            echo "::warning::Kein eigener Signierschlüssel hinterlegt, alter Testschlüssel."
+          fi
           "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" \
             verify --print-certs "vendifind-$VERSION.apk"
           ls -l "vendifind-$VERSION.apk"
