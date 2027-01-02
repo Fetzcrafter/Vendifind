@@ -10,18 +10,22 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'admin.dart';
+import 'dev.dart';
+import 'monitor.dart';
 import 'photo.dart';
 import 'security.dart';
 import 'shop.dart';
 import 'store.dart';
 
 export 'admin.dart' show AdminStore;
+export 'dev.dart';
+export 'monitor.dart';
 export 'network.dart';
 export 'photo.dart';
 export 'shop.dart';
 export 'store.dart';
 
-const serverVersion = '0.6.0';
+const serverVersion = '0.7.0';
 
 /// Muss zu den Kategorien der App passen (wird dort getestet).
 const categories = {
@@ -59,6 +63,11 @@ class VendifindServer {
   /// Kaufen am Automaten; null = abgeschaltet.
   Shop? shop;
 
+  /// Testautomat ohne Dev-Recht, für den Server, den die App auf dem Handy selbst startet.
+  bool openShop = false;
+
+  final monitor = Monitor();
+
   String? _adminKey;
 
   /// Schaltet die Verwaltung im Browser ein und liefert den Link. Er gilt bis zum Beenden.
@@ -92,15 +101,37 @@ class VendifindServer {
     if (store is AccountStore) await _dummyHash; // vorab, damit später nichts hängt
     http.listen(_handle);
     _http = http;
+    monitor
+      ..started = DateTime.now()
+      ..log('info', 'server', 'Gestartet auf Port ${http.port}');
   }
 
   Future<void> stop() async {
     await _http?.close(force: true);
     _http = null;
+    monitor.log('info', 'server', 'Beendet');
     await store.close();
   }
 
   Future<void> _handle(HttpRequest request) async {
+    final clock = Stopwatch()..start();
+    // Vorab, nach dem Antworten ist die Verbindung nicht mehr abfragbar.
+    final client = _address(request);
+    final length = request.contentLength;
+    await _route(request);
+    // Ohne Abfrage-Teil: Darin steht der gesuchte Kartenausschnitt.
+    monitor.request(RequestEntry(
+        DateTime.now(),
+        request.method,
+        request.uri.path,
+        request.response.statusCode,
+        clock.elapsedMilliseconds,
+        length < 0 ? 0 : length,
+        request.response.contentLength < 0 ? 0 : request.response.contentLength,
+        client));
+  }
+
+  Future<void> _route(HttpRequest request) async {
     try {
       final path = request.uri.pathSegments;
       final method = request.method;
@@ -127,7 +158,14 @@ class VendifindServer {
         await _report(request, path[1], await _body(request), user);
       } else if (method == 'POST' && path.length == 2 && path[0] == 'auth') {
         await _auth(request, path[1]);
+      } else if (method == 'POST' && path.join('/') == 'dev/login') {
+        await _devLogin(request);
+      } else if (method == 'GET' && path.join('/') == 'dev/me') {
+        await _devMe(request);
+      } else if (method == 'GET' && path.join('/') == 'verified' && store is AdminStore) {
+        await _send(request, 200, {'ids': (store as SqliteStore).verifiedMachines()});
       } else if (shop != null && path.isNotEmpty && path[0] == 'shop') {
+        _requireTester(request);
         await _shop(request, shop!, method, path);
       } else if (path.isNotEmpty && path[0] == 'admin' && _isLocalAdmin(request)) {
         await _admin(request, method, path);
@@ -138,6 +176,8 @@ class VendifindServer {
       await _send(request, e.status, {'error': e.message});
     } catch (e) {
       stderr.writeln('Fehler: $e');
+      // Nur die Art des Fehlers: Die Meldung selbst kann Eingaben enthalten.
+      monitor.log('fehler', 'server', '${request.method} ${request.uri.path}: ${e.runtimeType}');
       await _send(request, 500, {'error': 'Fehler im Server.'});
     }
   }
@@ -279,6 +319,7 @@ class VendifindServer {
       request.response
         ..headers.contentType = ContentType('image', 'jpeg')
         ..headers.set('x-content-type-options', 'nosniff')
+        ..contentLength = data.length
         ..add(data);
       await request.response.close();
       return true;
@@ -387,6 +428,72 @@ class VendifindServer {
     throw Rejected(404, 'Unbekannte Adresse.');
   }
 
+  void _requireTester(HttpRequest request) {
+    final dev = store;
+    if (openShop || dev is! DevStore) return;
+    final token = request.headers.value('x-dev');
+    final access = token == null ? null : (dev as DevStore).devAccess(tokenHash(token));
+    if (access == null || !access.rights.contains('test')) {
+      throw Rejected(403, 'Dafür fehlt die Freigabe für den Testautomaten.');
+    }
+  }
+
+  DevStore get _devStore {
+    final dev = store;
+    if (dev is DevStore) return dev as DevStore;
+    throw Rejected(404, 'Dieser Server vergibt keine Dev-Rechte.');
+  }
+
+  Future<void> _devLogin(HttpRequest request) async {
+    final dev = _devStore;
+    final body = await _body(request);
+    final user = await _checkLogin(request, store as AccountStore, body);
+    final device = _text(body, 'device', 60);
+    if (!_machineId.hasMatch(device)) throw Rejected(400, 'Geräte-Kennung ist ungültig.');
+    final name = _text(body, 'deviceName', 40);
+    final token = newToken();
+    final access = dev.devLogin(user, device, name.isEmpty ? 'Unbenannt' : name, tokenHash(token));
+    if (access.rights.isEmpty) {
+      monitor.log('warnung', 'dev', 'Gerät wartet auf Freigabe: $name');
+      throw Rejected(403, 'Anfrage gespeichert. Bitte in der Server-App freigeben.');
+    }
+    monitor.log('info', 'dev', 'Dev-Anmeldung: $name');
+    await _send(request, 200,
+        {'token': token, 'rights': access.rights.toList(), 'expires': access.expires});
+  }
+
+  Future<void> _devMe(HttpRequest request) async {
+    final token = _token(request);
+    final access = token == null ? null : _devStore.devAccess(tokenHash(token));
+    if (access == null) throw Rejected(401, 'Dev-Anmeldung ist nicht mehr gültig.');
+    await _send(
+        request, 200, {'rights': access.rights.toList(), 'expires': access.expires});
+  }
+
+  /// Prüft E-Mail und Passwort mit den Grenzen gegen Raten und liefert das Konto.
+  Future<String> _checkLogin(
+      HttpRequest request, AccountStore accounts, Map<String, dynamic> body) async {
+    final email = _text(body, 'email', 254).toLowerCase();
+    final password = body['password'];
+    if (password is! String || password.length > 128) throw Rejected(400, 'Passwort fehlt.');
+    // Erst die Adresse: Wer schon gesperrt ist, darf fremde Konten nicht weiter blockieren.
+    if (!_loginsByAddress.allow(_address(request)) || !_loginsByEmail.allow(email)) {
+      monitor.log('warnung', 'anmeldung', 'Zu viele Versuche von ${_address(request)}');
+      throw Rejected(429, 'Zu viele Versuche, bitte kurz warten.');
+    }
+    final found = await accounts.credentials(email);
+    final stored = found?.$2 ?? await _dummyHash;
+    final ok = await _limited(() => _verify(password, stored));
+    if (found == null || !ok) {
+      monitor.log('warnung', 'anmeldung', 'Fehlversuch von ${_address(request)}');
+      throw Rejected(401, 'E-Mail oder Passwort falsch.');
+    }
+    if (accounts is DevStore && (accounts as DevStore).isBlocked(found.$1)) {
+      throw Rejected(403, 'Dieses Konto ist gesperrt.');
+    }
+    return found.$1;
+  }
+
   Future<void> _auth(HttpRequest request, String action) async {
     final accounts = store;
     if (accounts is! AccountStore) throw Rejected(404, 'Dieser Server hat keine Konten.');
@@ -419,15 +526,7 @@ class VendifindServer {
       if (id == null) throw Rejected(409, 'Diese Adresse ist schon registriert.');
       user = id;
     } else {
-      // Erst die Adresse: Wer schon gesperrt ist, darf fremde Konten nicht weiter blockieren.
-      if (!_loginsByAddress.allow(address) || !_loginsByEmail.allow(email)) {
-        throw Rejected(429, 'Zu viele Versuche, bitte kurz warten.');
-      }
-      final found = await accounts.credentials(email);
-      final stored = found?.$2 ?? await _dummyHash;
-      final ok = await _limited(() => _verify(password, stored));
-      if (found == null || !ok) throw Rejected(401, 'E-Mail oder Passwort falsch.');
-      user = found.$1;
+      user = await _checkLogin(request, accounts, body);
     }
     final token = newToken();
     await accounts.startSession(user, tokenHash(token));
@@ -544,10 +643,12 @@ class VendifindServer {
   }
 
   Future<void> _send(HttpRequest request, int status, Object body) async {
+    final data = utf8.encode(jsonEncode(body));
     request.response
       ..statusCode = status
       ..headers.contentType = ContentType.json
-      ..write(jsonEncode(body));
+      ..contentLength = data.length
+      ..add(data);
     await request.response.close();
   }
 }

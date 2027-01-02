@@ -5,6 +5,7 @@ import 'package:vendifind_server/vendifind_server.dart';
 
 /// Start: vendifind-server [--port 8080] [--host 0.0.0.0] [--data daten.db] [--accounts] [--simulator] [--admin]
 /// Betreiber-Anfragen (nur SQLite mit Konten): --data daten.db --claims | --approve 3 | --reject 3
+/// Dev-Rechte: --data daten.db --devices | --grant 1 --rights test,debug [--days 7] | --revoke 1
 /// Mit Konten: VENDIFIND_DB=postgres://vendifind_server@localhost/vendifind und PGPASSWORD.
 Future<void> main(List<String> args) async {
   String option(String name, String fallback) {
@@ -21,6 +22,26 @@ Future<void> main(List<String> args) async {
     }
     for (final c in store.claims()) {
       print('${c['id']}  ${c['status']}  ${c['email']}  ${c['name']}: ${c['note']}');
+    }
+    await store.close();
+    return;
+  }
+
+  if (args.any(const {'--devices', '--grant', '--revoke'}.contains)) {
+    final store = SqliteAccountStore(File(option('data', 'vendifind-daten.db')));
+    if (args.contains('--grant')) {
+      final rights = option('rights', '').split(',').where(devRights.containsKey).toSet();
+      final days = int.tryParse(option('days', ''));
+      final ok = rights.isNotEmpty &&
+          store.grantDevice(int.tryParse(option('grant', '')) ?? -1, rights,
+              days == null ? null : DateTime.now().add(Duration(days: days)));
+      print(ok ? 'Freigegeben.' : 'Gerät oder Rechte unbekannt: ${devRights.keys.join(',')}');
+    } else if (args.contains('--revoke')) {
+      final ok = store.grantDevice(int.tryParse(option('revoke', '')) ?? -1, {});
+      print(ok ? 'Entzogen.' : 'Gerät unbekannt.');
+    }
+    for (final d in store.devDevices()) {
+      print('${d['id']}  ${d['email']}  ${d['name']}  [${d['rights']}]');
     }
     await store.close();
     return;

@@ -68,14 +68,15 @@ void main() {
     expect(clusterMachines(machines, 8).length, lessThan(machines.length));
   });
 
-  test('Dev-Menü: falsches Passwort sperrt nach fünf Versuchen', () async {
-    SharedPreferences.setMockInitialValues({});
+  test('Dev-Schalter wirken nur mit gültigem Recht', () async {
+    SharedPreferences.setMockInitialValues({'showDemo': true, 'demoVision': true});
     final state = AppState();
     await state.load();
-    for (var i = 0; i < 5; i++) {
-      expect(state.tryUnlockDev('falsch'), false);
-    }
-    expect(state.devLockRemaining, greaterThan(Duration.zero));
+    expect([state.showDemo, state.demoVision, state.devUnlocked], [false, false, false]);
+    state.dev = DevSession('', '', {'test'}, null);
+    expect([state.showDemo, state.demoVision, state.devUnlocked], [true, false, true]);
+    state.dev = DevSession('', '', {'test'}, DateTime(2000));
+    expect([state.showDemo, state.devUnlocked], [false, false]);
   });
 
   test('24/7-Läden und Automatenkioske aus OpenStreetMap', () {

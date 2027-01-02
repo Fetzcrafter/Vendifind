@@ -175,6 +175,47 @@ void main() {
     expect((await b.details('osm-5'))['operator']['verified'], false);
   });
 
+  test('Dev-Rechte: Anfrage, Freigabe, Testautomat, Entzug, Ablauf', () async {
+    await server.stop();
+    final store = SqliteAccountStore(File('${dir.path}/dev.db'));
+    server = VendifindServer.withStore(store)..shop = Shop(SimulatedMachine());
+    await server.start(address: InternetAddress.loopbackIPv4, port: 0);
+    url = 'http://127.0.0.1:${server.port}';
+    const password = 'ein-langes-passwort';
+    await authenticate(url, 'dev@example.org', password, register: true);
+    Future<DevSession> login([String secret = password]) =>
+        devSignIn(url, 'dev@example.org', secret, 'geraet1', 'Testhandy');
+    Matcher status(int code) =>
+        throwsA(isA<ServerError>().having((e) => e.status, 'status', code));
+
+    await expectLater(login('falsches-passwort'), status(401));
+    await expectLater(login(), status(403));
+    final id = store.devDevices().single['id'] as int;
+    expect(store.grantDevice(id, {'debug', 'unsinn'}), true);
+    var session = await login();
+    expect(session.rights, {'debug'});
+    final shop = '$url/shop/${SimulatedMachine.id}/offers';
+    Future<int> offers() async =>
+        (await http.get(Uri.parse(shop), headers: {'x-dev': session.token})).statusCode;
+    expect(await offers(), 403);
+
+    store.grantDevice(id, {'test'});
+    expect((await refreshDev(session)).rights, {'test'});
+    expect(await offers(), 200);
+
+    store.grantDevice(id, {'test'}, DateTime.now().subtract(const Duration(minutes: 1)));
+    expect((await refreshDev(session)).rights, isEmpty);
+    expect(await offers(), 403);
+
+    store.grantDevice(id, {'test'});
+    store.blockUser(store.users().single['id'] as int, true);
+    await expectLater(refreshDev(session), status(401));
+    await expectLater(login(), status(403));
+    expect(store.auditLog().map((e) => e['text']).join(' '), isNot(contains(password)));
+    expect(server.monitor.events.join(' '), isNot(contains(password)));
+    expect(server.monitor.requests.map((r) => r.path), contains('/dev/login'));
+  });
+
   test('Verwaltung: nur mit Link, nur direkt vom eigenen Rechner', () async {
     await uploadMachine(url, machine);
     await uploadReport(url, machine.id, '<script>alert(1)</script>');

@@ -1,11 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:vendifind_server/vendifind_server.dart';
 
 import '../design.dart';
 import '../services.dart';
 import '../state.dart';
 import '../widgets.dart';
-import 'claims_screen.dart';
 import 'dev_screen.dart';
 import '../vendi.dart';
 
@@ -40,26 +38,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (_taps < 7) return;
     _taps = 0;
     final state = AppScope.of(context);
+    await state.refreshDevRights();
+    if (!mounted) return;
     if (!state.devUnlocked) {
-      final ok = await showDialog<bool>(context: context, builder: (_) => const DevPasswordDialog());
+      final ok = await showDialog<bool>(context: context, builder: (_) => const DevLoginDialog());
       if (ok != true) return;
     }
     if (!mounted) return;
     await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const DevScreen()));
-  }
-
-  Future<void> _moveDemo() async {
-    final state = AppScope.of(context);
-    try {
-      final p = await _busy(currentPosition);
-      state.setUserPosition(p);
-      state.moveDemoData(p);
-      mapTarget.value = p;
-      if (mounted) showMessage(context, 'Beispielautomaten liegen jetzt um deinen Standort.');
-    } catch (e) {
-      state.logError(errorText(e));
-      if (mounted) showMessage(context, errorText(e));
-    }
   }
 
   Future<void> _editServer() async {
@@ -198,16 +184,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
-  Future<void> _toggleServer(bool on) async {
-    final state = AppScope.of(context);
-    try {
-      await _busy(() => on ? state.startLocalServer() : state.stopLocalServer());
-    } catch (e) {
-      state.logError(errorText(e));
-      if (mounted) showMessage(context, errorText(e));
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
@@ -268,21 +244,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
             value: state.autoLoad,
             onChanged: (v) => state.setFlag('autoLoad', v),
           ),
-          title('Server (Test)'),
+          title('Server'),
           ListTile(
             leading: const Icon(Icons.dns_outlined),
             title: const Text('Server-Adresse'),
             subtitle: Text(state.serverUrl.isEmpty ? 'Kein Server verbunden' : state.serverUrl),
             onTap: _editServer,
-          ),
-          SwitchListTile(
-            title: const Text('Server auf diesem Handy starten'),
-            subtitle: Text(state.localServer == null
-                ? 'Für andere Geräte im selben WLAN. Mit Konto.'
-                : '${state.localServerInBackground ? 'Läuft auch im Hintergrund.' : 'Nur solange die App offen ist.'}'
-                    '\n${state.localAddresses.isEmpty ? 'Kein WLAN gefunden.' : state.localAddresses.join('\n')}'),
-            value: state.localServer != null,
-            onChanged: _toggleServer,
           ),
           if (state.serverUrl.isNotEmpty && state.serverAccounts)
             ListTile(
@@ -298,33 +265,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
               subtitle: const Text('Passwort ändern oder Konto löschen'),
               onTap: _manageAccount,
             ),
-          if (state.localServer?.store case final SqliteAccountStore store)
-            ListTile(
-              leading: const Icon(Icons.fact_check_outlined),
-              title: const Text('Betreiber-Anfragen'),
-              subtitle: const Text('Für den Server auf diesem Handy'),
-              onTap: () => Navigator.push(context,
-                  MaterialPageRoute<void>(builder: (_) => ClaimsScreen(store: store))),
-            ),
           if (state.serverUrl.isNotEmpty)
             ListTile(
               leading: const Icon(Icons.sync),
               title: const Text('Jetzt abgleichen'),
               onTap: _sync,
             ),
-          title('Testen'),
-          SwitchListTile(
-            title: const Text('Beispielautomaten anzeigen'),
-            subtitle: const Text('Erfunden, sie existieren nicht'),
-            value: state.showDemo,
-            onChanged: (v) => state.setFlag('showDemo', v),
-          ),
-          ListTile(
-            leading: const Icon(Icons.place_outlined),
-            title: const Text('Beispielautomaten zu mir holen'),
-            subtitle: const Text('Setzt die erfundenen Automaten um deinen Standort'),
-            onTap: _moveDemo,
-          ),
           if (state.adult)
             ListTile(
               leading: const Icon(Icons.no_adult_content),

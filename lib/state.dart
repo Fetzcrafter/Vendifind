@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:path_provider/path_provider.dart';
@@ -14,11 +13,6 @@ import 'background.dart';
 import 'demo_data.dart';
 import 'models.dart';
 import 'services.dart';
-
-// SHA-256 des Entwicklerpassworts. Nur eine Hürde gegen Zufall, kein echter Schutz.
-const _devHash = 'ddb491064e62e4db1ac161e6cbbbb420aec09f8e3ea8bf9d47d33a2647edcce3';
-
-bool isDevPassword(String input) => sha256.convert(utf8.encode(input)).toString() == _devHash;
 
 class Filter {
   Set<Category> categories = {};
@@ -37,13 +31,14 @@ List<Machine> applyFilter(
   required LatLng reference,
   required DateTime now,
   required bool adult,
+  Set<String> verified = const {},
 }) {
   const distance = Distance();
   return machines.where((m) {
     if (m.category.adult && !adult) return false;
     if (f.categories.isNotEmpty && !f.categories.contains(m.category)) return false;
     if (f.openOnly && m.isOpen(now) != true) return false;
-    if (f.verifiedOnly && !m.verified) return false;
+    if (f.verifiedOnly && !m.verified && !verified.contains(m.id)) return false;
     if (f.payment != null && !m.payments.contains(f.payment)) return false;
     final r = f.radiusKm;
     if (r != null && distance.as(LengthUnit.Meter, reference, m.position) > r * 1000) return false;
@@ -72,7 +67,8 @@ class AppState extends ChangeNotifier {
   /// Kachel -> Zeitpunkt des Ladens.
   final Map<String, DateTime> _loadedCells = {};
   bool autoLoad = true;
-  bool showDemo = false;
+  bool _showDemo = false;
+  Set<String> _verified = {};
   static const maxCached = 4000;
   static const maxCacheAge = Duration(days: 7);
   Set<String> favorites = {};
@@ -91,14 +87,26 @@ class AppState extends ChangeNotifier {
   bool reduceAnimations = false;
   bool introSeen = false;
 
-  bool devUnlocked = false;
-  bool demoPreorder = false;
-  bool demoAgeProof = false;
-  bool demoVision = false;
-  bool debugOverlay = false;
-  bool performanceOverlay = false;
-  int devFailures = 0;
-  DateTime? devLockedUntil;
+  /// Angemeldete Dev-Rechte, nur im Arbeitsspeicher.
+  DevSession? dev;
+  bool _demoPreorder = false;
+  bool _demoAgeProof = false;
+  bool _demoVision = false;
+  bool _debugOverlay = false;
+  bool _performanceOverlay = false;
+
+  bool can(String right) => dev?.allows(right) ?? false;
+  bool get devUnlocked => devRights.keys.any(can);
+
+  // Gemerkte Schalter wirken nur, solange das Recht dazu besteht.
+  bool get showDemo => _showDemo && can('test');
+  bool get demoPreorder => _demoPreorder && can('demos');
+  bool get demoAgeProof => _demoAgeProof && can('demos');
+  bool get demoVision => _demoVision && can('demos');
+  bool get debugOverlay => _debugOverlay && can('debug');
+  bool get performanceOverlay => _performanceOverlay && can('debug');
+  set debugOverlay(bool value) => _debugOverlay = value;
+  set performanceOverlay(bool value) => _performanceOverlay = value;
   final List<String> errorLog = [];
 
   Future<void> load() async {
@@ -123,13 +131,10 @@ class AppState extends ChangeNotifier {
     serverAccounts = token.isNotEmpty;
     deviceId = _prefs.getString('deviceId') ?? '';
     autoLoad = _prefs.getBool('autoLoad') ?? true;
-    showDemo = _prefs.getBool('showDemo') ?? false;
-    demoPreorder = _prefs.getBool('demoPreorder') ?? false;
-    demoAgeProof = _prefs.getBool('demoAgeProof') ?? false;
-    demoVision = _prefs.getBool('demoVision') ?? false;
-    devFailures = _prefs.getInt('devFailures') ?? 0;
-    final locked = _prefs.getInt('devLockedUntil');
-    devLockedUntil = locked == null ? null : DateTime.fromMillisecondsSinceEpoch(locked);
+    _showDemo = _prefs.getBool('showDemo') ?? false;
+    _demoPreorder = _prefs.getBool('demoPreorder') ?? false;
+    _demoAgeProof = _prefs.getBool('demoAgeProof') ?? false;
+    _demoVision = _prefs.getBool('demoVision') ?? false;
     favorites = (_prefs.getStringList('favorites') ?? []).toSet();
     final lat = _prefs.getDouble('lat');
     final lon = _prefs.getDouble('lon');
@@ -182,6 +187,7 @@ class AppState extends ChangeNotifier {
     }
     serverUrl = url;
     _shared.clear();
+    _verified = {};
     _prefs.setString('serverUrl', serverUrl);
     notifyListeners();
   }
@@ -208,8 +214,10 @@ class AppState extends ChangeNotifier {
       }
     }
     final list = await loadServerMachines(server);
+    final verified = await verifiedMachines(server);
     // Wurde inzwischen ein anderer Server eingetragen, das Ergebnis verwerfen.
     if (server != serverUrl) return 0;
+    _verified = verified;
     _shared
       ..clear()
       ..addEntries(list.map((m) => MapEntry(m.id, m)));
@@ -220,12 +228,10 @@ class AppState extends ChangeNotifier {
   /// Zugang für Preise, Fotos usw. null = kein Server, der das kann.
   DetailApi? get detailApi {
     if (serverUrl.isEmpty || !serverDetails) return null;
-    if (deviceId.isEmpty) {
-      final random = Random.secure();
-      deviceId = List.generate(24, (_) => random.nextInt(16).toRadixString(16)).join();
-      _prefs.setString('deviceId', deviceId);
-    }
-    return DetailApi(serverUrl, token: token, device: deviceId);
+    return DetailApi(serverUrl,
+        token: token,
+        device: _ensureDeviceId,
+        devToken: dev?.server == serverUrl ? dev!.token : '');
   }
 
   /// Ob Beiträge geteilt werden können (Konto vorhanden oder nicht nötig).
@@ -303,6 +309,8 @@ class AppState extends ChangeNotifier {
     // Anmeldung als Standard.
     final server = VendifindServer.withStore(SqliteAccountStore(File('${dir.path}/server.db')));
     server.shop = Shop(SimulatedMachine());
+    // Wer hier startet, hat das Recht dazu; ein Testgerät soll gleich kaufen können.
+    server.openShop = true;
     await server.start();
     localServer = server;
     localAddresses = await lanAddresses(server.port);
@@ -323,7 +331,10 @@ class AppState extends ChangeNotifier {
   }
 
   List<Machine> get visible => applyFilter(all, filter,
-      reference: userPosition ?? center, now: DateTime.now(), adult: adult);
+      reference: userPosition ?? center,
+      now: DateTime.now(),
+      adult: adult,
+      verified: _verified);
 
   List<Machine> get favoriteMachines => all.where((m) => favorites.contains(m.id)).toList();
 
@@ -455,7 +466,7 @@ class AppState extends ChangeNotifier {
   }
 
   void moveDemoData(LatLng p) {
-    showDemo = true;
+    _showDemo = true;
     _prefs.setBool('showDemo', true);
     center = p;
     _prefs.setDouble('lat', p.latitude);
@@ -481,51 +492,57 @@ class AppState extends ChangeNotifier {
       case 'autoLoad':
         autoLoad = value;
       case 'showDemo':
-        showDemo = value;
+        _showDemo = value;
       case 'demoPreorder':
-        demoPreorder = value;
+        _demoPreorder = value;
       case 'demoAgeProof':
-        demoAgeProof = value;
+        _demoAgeProof = value;
       case 'demoVision':
-        demoVision = value;
+        _demoVision = value;
     }
     _prefs.setBool(key, value);
     notifyListeners();
   }
 
-  Duration get devLockRemaining {
-    final until = devLockedUntil;
-    if (until == null) return Duration.zero;
-    final d = until.difference(DateTime.now());
-    return d.isNegative ? Duration.zero : d;
+  /// Zufällige Kennung dieser Installation.
+  String get _ensureDeviceId {
+    if (deviceId.isEmpty) {
+      final random = Random.secure();
+      deviceId = List.generate(24, (_) => random.nextInt(16).toRadixString(16)).join();
+      _prefs.setString('deviceId', deviceId);
+    }
+    return deviceId;
   }
 
-  bool tryUnlockDev(String password) {
-    if (devLockRemaining > Duration.zero) return false;
-    if (isDevPassword(password)) {
-      devUnlocked = true;
-      devFailures = 0;
-      _prefs.setInt('devFailures', 0);
-      notifyListeners();
-      return true;
-    }
-    devFailures++;
-    if (devFailures >= 5) {
-      devFailures = 0;
-      devLockedUntil = DateTime.now().add(const Duration(minutes: 1));
-      _prefs.setInt('devLockedUntil', devLockedUntil!.millisecondsSinceEpoch);
-    }
-    _prefs.setInt('devFailures', devFailures);
-    return false;
+  Future<void> signInDev(String email, String password) async {
+    final name = 'Gerät ${_ensureDeviceId.substring(0, 6)}';
+    dev = await devSignIn(serverUrl, email.trim(), password, _ensureDeviceId, name);
+    notifyListeners();
   }
 
-  /// Sperren schaltet auch Demos und Anzeigen wieder ab.
-  void lockDev() {
-    devUnlocked = false;
-    debugOverlay = false;
-    performanceOverlay = false;
-    setFlag('demoPreorder', false);
-    setFlag('demoAgeProof', false);
+  /// Holt die aktuellen Rechte. Ist der Server nicht erreichbar, bleibt alles, wie es war.
+  Future<void> refreshDevRights() async {
+    final session = dev;
+    if (session == null) return;
+    try {
+      final fresh = await refreshDev(session);
+      if (dev == session) dev = fresh;
+    } on ServerError catch (e) {
+      if (e.status == 401 && dev == session) dev = null;
+    } catch (e) {
+      logError('Dev-Rechte nicht geprüft: $e');
+    }
+    if (!can('server')) await stopLocalServer();
+    notifyListeners();
+  }
+
+  /// Meldet vom Dev-Bereich ab; Demos und Anzeigen sind damit aus.
+  Future<void> lockDev() async {
+    dev = null;
+    _debugOverlay = false;
+    _performanceOverlay = false;
+    await stopLocalServer();
+    notifyListeners();
   }
 
   void logError(String message) {
@@ -552,7 +569,9 @@ class AppState extends ChangeNotifier {
     _osm.clear();
     _loadedCells.clear();
     autoLoad = true;
-    showDemo = false;
+    _showDemo = false;
+    _verified = {};
+    dev = null;
     adult = false;
     center = defaultCenter;
     themeMode = ThemeMode.dark;

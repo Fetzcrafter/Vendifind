@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'admin.dart';
+import 'dev.dart';
 
 /// Wird als HTTP-Antwort mit [status] zurückgegeben.
 class Rejected implements Exception {
@@ -197,6 +198,9 @@ class SqliteStore extends Store implements DetailStore, AdminStore {
   List<Map<String, dynamic>> _list(String sql) => [
         for (final r in _db.select(sql)) {...r}
       ];
+
+  /// Automaten mit bestätigtem Betreiber, auch solche aus OpenStreetMap.
+  List<String> verifiedMachines() => const [];
 
   /// Offene Betreiber-Anfragen; nur mit Konten gibt es welche.
   List<Map<String, dynamic>> claims() => const [];
@@ -461,8 +465,119 @@ abstract class ClaimStore {
 }
 
 /// Wie [SqliteStore], zusätzlich mit Konten.
-class SqliteAccountStore extends SqliteStore implements AccountStore, ClaimStore {
-  SqliteAccountStore(super.file);
+class SqliteAccountStore extends SqliteStore implements AccountStore, ClaimStore, DevStore {
+  SqliteAccountStore(super.file) {
+    _db.execute('create table if not exists dev_devices (id integer primary key, '
+        'user_id text not null, device text not null, name text not null, '
+        "rights text not null default '', expires_at integer, token_hash text, "
+        'requested_at integer not null, unique (user_id, device))');
+    _db.execute('create table if not exists blocked (user_id text primary key)');
+    _db.execute('create table if not exists audit (at integer not null, text text not null)');
+  }
+
+  void _audit(String text) {
+    _db.execute('insert into audit values (?, ?)', [SqliteStore._now(), text]);
+    _db.execute('delete from audit where rowid <= (select max(rowid) from audit) - 2000');
+  }
+
+  static ({Set<String> rights, int? expires}) _rights(Row r) {
+    final expires = r['expires_at'] as int?;
+    final expired = expires != null && expires <= SqliteStore._now();
+    final rights = (r['rights'] as String).split(',').where(devRights.containsKey).toSet();
+    return (rights: expired ? <String>{} : rights, expires: expires);
+  }
+
+  @override
+  ({Set<String> rights, int? expires}) devLogin(
+      String user, String device, String name, String tokenHash) {
+    final found = _db.select(
+        'select 1 from dev_devices where user_id = ? and device = ?', [user, device]);
+    if (found.isEmpty) {
+      _room('dev_devices', 1000);
+      final own = _db.select('select count(*) from dev_devices where user_id = ?', [user]);
+      if ((own.first.values.first as int) >= 10) throw Rejected(429, 'Zu viele Geräte.');
+      _db.execute(
+          'insert into dev_devices (user_id, device, name, requested_at) values (?, ?, ?, ?)',
+          [user, device, name, SqliteStore._now()]);
+      _audit('Dev-Anfrage: Konto $user, Gerät $name');
+    }
+    _db.execute('update dev_devices set token_hash = ?, name = ? where user_id = ? and device = ?',
+        [tokenHash, name, user, device]);
+    return _rights(_db.select(
+        'select rights, expires_at from dev_devices where user_id = ? and device = ?',
+        [user, device]).first);
+  }
+
+  @override
+  ({Set<String> rights, int? expires})? devAccess(String tokenHash) {
+    final rows = _db.select(
+        'select rights, expires_at from dev_devices where token_hash = ? '
+        'and user_id not in (select user_id from blocked)',
+        [tokenHash]);
+    return rows.isEmpty ? null : _rights(rows.first);
+  }
+
+  @override
+  List<Map<String, dynamic>> devDevices() => [
+        for (final r in _db.select(
+            'select d.id, a.email, d.name, d.device, d.rights, d.expires_at, d.requested_at '
+            'from dev_devices d join accounts a on a.id = cast(d.user_id as integer) '
+            "order by d.rights != '', d.requested_at desc"))
+          {...r}
+      ];
+
+  @override
+  bool grantDevice(int id, Set<String> rights, [DateTime? until]) {
+    final value = rights.where(devRights.containsKey).join(',');
+    _db.execute('update dev_devices set rights = ?, expires_at = ? where id = ?',
+        [value, value.isEmpty ? null : until?.millisecondsSinceEpoch, id]);
+    if (_db.updatedRows == 0) return false;
+    _audit(value.isEmpty
+        ? 'Dev-Rechte entzogen: Gerät $id'
+        : 'Dev-Rechte für Gerät $id: $value'
+            '${until == null ? '' : ' bis ${until.toIso8601String()}'}');
+    return true;
+  }
+
+  @override
+  bool deleteDevice(int id) {
+    _db.execute('delete from dev_devices where id = ?', [id]);
+    if (_db.updatedRows == 0) return false;
+    _audit('Gerät $id entfernt');
+    return true;
+  }
+
+  @override
+  List<Map<String, dynamic>> users() => [
+        for (final r in _db.select('select a.id, a.email, '
+            'exists (select 1 from blocked b where b.user_id = cast(a.id as text)) as blocked '
+            'from accounts a order by a.email limit 1000'))
+          {'id': r['id'], 'email': r['email'], 'blocked': r['blocked'] == 1}
+      ];
+
+  @override
+  bool isBlocked(String user) =>
+      _db.select('select 1 from blocked where user_id = ?', [user]).isNotEmpty;
+
+  @override
+  bool blockUser(int id, bool blocked) {
+    if (_db.select('select 1 from accounts where id = ?', [id]).isEmpty) return false;
+    if (blocked) {
+      _db.execute('insert or ignore into blocked values (?)', ['$id']);
+      _db.execute('delete from sessions where user_id = ?', ['$id']);
+      _db.execute('update dev_devices set token_hash = null where user_id = ?', ['$id']);
+    } else {
+      _db.execute('delete from blocked where user_id = ?', ['$id']);
+    }
+    _audit('Konto $id ${blocked ? 'gesperrt' : 'entsperrt'}');
+    return true;
+  }
+
+  @override
+  List<Map<String, dynamic>> auditLog() => [
+        for (final r in _db.select('select at, text from audit order by rowid desc limit 300'))
+          {...r}
+      ];
 
   @override
   void requestClaim(String machine, String user, String name, String note) {
@@ -472,6 +587,13 @@ class SqliteAccountStore extends SqliteStore implements AccountStore, ClaimStore
         "values (?, ?, ?, ?, 'pending', ?)",
         [machine, user, name, note, SqliteStore._now()]);
   }
+
+  @override
+  List<String> verifiedMachines() => [
+        for (final r in _db.select(
+            "select distinct machine_id from claims where status = 'approved' limit 5000"))
+          r['machine_id'] as String
+      ];
 
   /// Offene zuerst.
   @override
@@ -541,6 +663,7 @@ class SqliteAccountStore extends SqliteStore implements AccountStore, ClaimStore
     _db.execute(
         'update accounts set password_hash = ? where id = ?', [passwordHash, int.parse(user)]);
     _db.execute('delete from sessions where user_id = ?', [user]);
+    _db.execute('update dev_devices set token_hash = null where user_id = ?', [user]);
   }
 
   @override
@@ -549,6 +672,8 @@ class SqliteAccountStore extends SqliteStore implements AccountStore, ClaimStore
     try {
       for (final sql in [
         'delete from sessions where user_id = ?',
+        'delete from dev_devices where user_id = ?',
+        'delete from blocked where user_id = ?',
         'delete from favorites where voter = ?',
         'delete from votes where voter = ?',
         'delete from confirmations where voter = ?',

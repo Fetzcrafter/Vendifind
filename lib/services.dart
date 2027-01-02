@@ -83,6 +83,9 @@ List<Machine> parseOsm(Map<String, dynamic> data) {
       payments: [
         if (tags['payment:cash'] == 'yes' || tags['payment:coins'] == 'yes') 'Bargeld',
         if (tags['payment:cards'] == 'yes' || tags['payment:debit_cards'] == 'yes') 'Karte',
+        if (const ['mobile_phone', 'app', 'apple_pay', 'google_pay']
+            .any((k) => tags['payment:$k'] == 'yes'))
+          'Handy',
       ],
     ));
   }
@@ -237,8 +240,54 @@ Future<List<Machine>> loadServerMachines(String server) async {
 }
 
 /// Zugang zu Preisen, Stimmen, Favoriten und Fotos eines Servers.
+/// Dev-Anmeldung bei einem Server. Nur im Arbeitsspeicher.
+class DevSession {
+  DevSession(this.server, this.token, this.rights, this.expires);
+
+  final String server;
+  final String token;
+  final Set<String> rights;
+  final DateTime? expires;
+
+  bool allows(String right) =>
+      rights.contains(right) && (expires == null || DateTime.now().isBefore(expires!));
+}
+
+DevSession _devSession(String server, String token, Map<String, dynamic> data) {
+  final expires = data['expires'] as int?;
+  return DevSession(server, token, (data['rights'] as List).cast<String>().toSet(),
+      expires == null ? null : DateTime.fromMillisecondsSinceEpoch(expires));
+}
+
+Future<DevSession> devSignIn(
+    String server, String email, String password, String device, String deviceName) async {
+  final data = await DetailApi(server)._send('POST', 'dev/login',
+      json: {'email': email, 'password': password, 'device': device, 'deviceName': deviceName});
+  return _devSession(server, data['token'] as String, data);
+}
+
+/// Fragt die aktuellen Rechte ab; wirft 401, wenn die Anmeldung nicht mehr gilt.
+Future<DevSession> refreshDev(DevSession session) async {
+  final data = await DetailApi(session.server, token: session.token)._send('GET', 'dev/me');
+  return _devSession(session.server, session.token, data);
+}
+
+/// Automaten mit bestätigtem Betreiber; ältere Server kennen das nicht.
+Future<Set<String>> verifiedMachines(String server) async {
+  try {
+    final data = await DetailApi(server)._send('GET', 'verified');
+    return (data['ids'] as List).cast<String>().toSet();
+  } on ServerError catch (e) {
+    if (e.status == 404) return {};
+    rethrow;
+  }
+}
+
 class DetailApi {
-  DetailApi(this.server, {this.token = '', this.device = ''});
+  DetailApi(this.server, {this.token = '', this.device = '', this.devToken = ''});
+
+  /// Nachweis der Dev-Rechte, nur für den Testautomaten nötig.
+  final String devToken;
 
   final String server;
   final String token;
@@ -248,6 +297,7 @@ class DetailApi {
         'User-Agent': _userAgent,
         if (token.isNotEmpty) 'Authorization': 'Bearer $token',
         if (device.isNotEmpty) 'X-Device': device,
+        if (devToken.isNotEmpty) 'X-Dev': devToken,
       };
 
   String photoUrl(int id) => '$server/photos/$id';
