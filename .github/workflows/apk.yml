@@ -2,7 +2,9 @@ name: Test-APK bauen
 
 on:
   push:
-    branches: [main, 'claude/**']
+    branches: [main, 'claude/**', 'codex/**', 'opencode/**']
+    # Reine Datenbank-Änderungen brauchen keine neue APK.
+    paths-ignore: ['db/**', 'server_app/**', '.github/workflows/db-test.yml']
   workflow_dispatch:
 
 permissions:
@@ -25,7 +27,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - uses: subosito/flutter-action@v2
         with:
@@ -34,21 +36,41 @@ jobs:
 
       - name: Android-Projekt erzeugen, testen, bauen
         id: build
+        env:
+          KEYSTORE_B64: ${{ secrets.VENDIFIND_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.VENDIFIND_KEYSTORE_PASSWORD }}
         run: |
           set -eo pipefail
           exec > >(tee "$RUNNER_TEMP/build.log") 2>&1
           flutter --version
           flutter create --platforms=android --org de.fetzcrafter --project-name vendifind .
           rm -f test/widget_test.dart
+          # Die Server-App ist ein eigenes Projekt (server.yml).
+          rm -rf server_app
           python3 ci/prepare_android.py
           mkdir -p "$ANDROID_USER_HOME"
           cp ci/test-signing.keystore "$ANDROID_USER_HOME/debug.keystore"
           flutter pub get
+          (cd server && dart pub get)
           flutter analyze --no-fatal-infos --no-fatal-warnings
           flutter test
+          # Bildschirmfotos zum Ansehen; ein Fehler hier stoppt den Build nicht.
+          SCREENSHOTS=1 flutter test --update-goldens test/screenshots_test.dart || echo "Bildschirmfotos fehlgeschlagen"
           flutter build apk --release --build-name="$VERSION" \
             --build-number="${{ github.run_number }}" --dart-define=APP_VERSION="$VERSION"
           cp build/app/outputs/flutter-apk/app-release.apk "vendifind-$VERSION.apk"
+          APK="vendifind-$VERSION.apk"
+          # Eigener Schlüssel aus den GitHub-Secrets; ohne ihn bleibt es beim alten Testschlüssel.
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" sign \
+              --ks "$RUNNER_TEMP/release.jks" --ks-key-alias vendifind \
+              --ks-pass env:KEYSTORE_PASSWORD "$APK"
+            rm "$RUNNER_TEMP/release.jks"
+            echo "Mit eigenem Schlüssel signiert."
+          else
+            echo "::warning::Kein eigener Signierschlüssel hinterlegt, alter Testschlüssel."
+          fi
           "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" \
             verify --print-certs "vendifind-$VERSION.apk"
           ls -l "vendifind-$VERSION.apk"
@@ -60,7 +82,7 @@ jobs:
         run: |
           gh release create "test-$VERSION" "vendifind-$VERSION.apk" \
             --target "$GITHUB_SHA" --prerelease --title "Testversion $VERSION" \
-            --notes "Test-APK. Beispieldaten sind erfunden. Alle Eingaben bleiben auf dem Gerät."
+            --notes "Test-APK. Beispieldaten sind erfunden. Eingaben bleiben auf dem Gerät, außer du verbindest einen eigenen Server."
 
       - name: Protokoll im Zweig ci-logs ablegen
         if: always()
@@ -69,6 +91,7 @@ jobs:
           git init -q -b ci-logs
           tail -n 600 "$RUNNER_TEMP/build.log" > build.log || echo "kein Protokoll" > build.log
           cp "$GITHUB_WORKSPACE/pubspec.lock" . 2>/dev/null || true
+          cp -r "$GITHUB_WORKSPACE/test/goldens" screens 2>/dev/null || true
           printf 'run=%s\ncommit=%s\nresult=%s\n' "${{ github.run_number }}" "$GITHUB_SHA" "${{ job.status }}" > status.txt
           git add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Build ${{ github.run_number }}"

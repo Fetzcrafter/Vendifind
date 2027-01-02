@@ -1,11 +1,13 @@
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
 
+import 'design.dart';
 import 'screens/map_screen.dart';
 import 'screens/profile_screen.dart';
 import 'screens/search_screen.dart';
 import 'screens/favorites_screen.dart';
 import 'state.dart';
+import 'vendi.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -20,19 +22,20 @@ Future<void> main() async {
     state.logError(error.toString());
     return false;
   };
+  state.syncQuietly();
   runApp(AppScope(state: state, child: const VendifindApp()));
 }
 
 ThemeData buildTheme(Brightness brightness, ColorScheme? dynamicScheme) {
   final dark = brightness == Brightness.dark;
   final scheme = dynamicScheme ??
-      ColorScheme.fromSeed(seedColor: const Color(0xFF808088), brightness: brightness).copyWith(
-        primary: dark ? const Color(0xFFF2F2F2) : const Color(0xFF17181A),
-        onPrimary: dark ? const Color(0xFF121212) : const Color(0xFFFFFFFF),
-        surface: dark ? const Color(0xFF121212) : const Color(0xFFF6F6F7),
+      ColorScheme.fromSeed(seedColor: mint, brightness: brightness).copyWith(
+        primary: dark ? mint : const Color(0xFF00735A),
+        onPrimary: dark ? const Color(0xFF06231B) : const Color(0xFFFFFFFF),
+        surface: dark ? const Color(0xFF121214) : const Color(0xFFF6F6F7),
         onSurface: dark ? const Color(0xFFF2F2F2) : const Color(0xFF17181A),
-        secondaryContainer: dark ? const Color(0xFF3A3C41) : const Color(0xFFDCDDE0),
-        onSecondaryContainer: dark ? const Color(0xFFF2F2F2) : const Color(0xFF17181A),
+        secondaryContainer: dark ? const Color(0xFF1F4A3D) : const Color(0xFFC6F3E3),
+        onSecondaryContainer: dark ? const Color(0xFFF2F2F2) : const Color(0xFF06231B),
       );
   return ThemeData(
     useMaterial3: true,
@@ -70,7 +73,7 @@ class VendifindApp extends StatelessWidget {
             child: child!,
           );
         },
-        home: const Home(),
+        home: state.introSeen ? const Home() : const IntroScreen(),
       ),
     );
   }
@@ -94,20 +97,21 @@ class _HomeState extends State<Home> {
       body: IndexedStack(
         index: _index,
         children: [
-          const MapScreen(),
-          SearchScreen(onShowMap: _showMap),
-          const FavoritesScreen(),
-          const ProfileScreen(),
+          // Das Leuchten läuft nur, solange die Karte zu sehen ist.
+          TickerMode(enabled: _index == 0, child: const MapScreen()),
+          TickerMode(enabled: _index == 1, child: SearchScreen(onShowMap: _showMap)),
+          TickerMode(enabled: _index == 2, child: const FavoritesScreen()),
+          TickerMode(enabled: _index == 3, child: const ProfileScreen()),
         ],
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (i) => setState(() => _index = i),
         destinations: const [
-          NavigationDestination(icon: Icon(Icons.map_outlined), label: 'Karte'),
+          NavigationDestination(icon: Icon(Icons.map_outlined), selectedIcon: Icon(Icons.map), label: 'Karte'),
           NavigationDestination(icon: Icon(Icons.search), label: 'Suche'),
-          NavigationDestination(icon: Icon(Icons.favorite_border), label: 'Favoriten'),
-          NavigationDestination(icon: Icon(Icons.person_outline), label: 'Profil'),
+          NavigationDestination(icon: Icon(Icons.favorite_border), selectedIcon: Icon(Icons.favorite), label: 'Favoriten'),
+          NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Profil'),
         ],
       ),
     );

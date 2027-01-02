@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../state.dart';
 import '../widgets.dart';
 import 'detail_screen.dart';
+import '../vendi.dart';
 
 class FavoritesScreen extends StatelessWidget {
   const FavoritesScreen({super.key});
@@ -15,10 +16,12 @@ class FavoritesScreen extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('Favoriten', style: Theme.of(context).textTheme.headlineSmall),
+          const PageHeader('Favoriten', page: 'favorites'),
           const SizedBox(height: 12),
           if (list.isEmpty)
-            const Text('Tippe in einem Automatenprofil auf das Herz, um ihn hier zu speichern.'),
+            const VendiNote(
+                'Noch ist es leer hier. Tippe in einem Automatenprofil auf das Herz.',
+                mood: Mood.sleepy, size: 130),
           for (final m in list)
             MachineTile(
               machine: m,
