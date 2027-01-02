@@ -1,31 +1,42 @@
-# Vendifind
+<p align="center"><img src="design/icon-1024.png" width="120" alt="Vendifind"></p>
+<h1 align="center">Vendifind</h1>
+<p align="center"><b>Gemeinsam gegen Öffnungszeiten.</b></p>
 
-Android-App (Flutter), die Verkaufs-, Geld- und andere Automaten auf einer Karte findet.
+<p align="center"><a href="#deutsch">Deutsch</a> · <a href="#english">English</a></p>
 
-> **Frühe Testversion.** Es gibt noch keinen Server und kein Konto. Eigene Eingaben bleiben auf dem Gerät. Die mitgelieferten Automaten sind erfundene Beispiele.
+---
 
-**Download:** die neueste APK unter [Releases](../../releases)
+## Deutsch
 
-## Was die App kann
+Vendifind zeigt Verkaufsautomaten, Geldautomaten, Automatenkioske und 24/7-Läden auf einer Karte.
 
-- Karte (OpenStreetMap) mit zusammengefassten Markern und eigenem Standort
-- Echte Automaten aus OpenStreetMap für den sichtbaren Kartenausschnitt laden
-- Kategorien: Snack, Getränke, Lebensmittel, Kiosk, Tabak und Vape (18+, Selbstauskunft), Geld, Universal
-- Ortssuche und Filter: geöffnet, verifiziert, Zahlungsart, Umkreis
-- Automatenprofil mit Route, Preisen, Abstimmung und Leer/Defekt-Meldung
-- Favoriten und eigene Automaten eintragen
-- Hell/Dunkel, Material You, reduzierte Animationen
-- Verstecktes Entwicklermenü mit Demos (Vorbestellung, Altersnachweis)
+> **Alpha.** Zum Ausprobieren, nicht für den Alltag. Die APKs liegen als Vorab-Versionen unter [Releases](../../releases).
 
-## Noch offen
+### Was es heute gibt
+| Bereich | Funktionen |
+|---|---|
+| Karte und Suche | OpenStreetMap, eigener Standort, Ortssuche, Filter (geöffnet, verifiziert, Zahlungsart, Umkreis) |
+| Daten | Automaten und 24/7-Läden automatisch aus OpenStreetMap, auf dem Gerät gespeichert |
+| Automaten | Details, Route, Preise und Abstimmung, Leer/Defekt melden, Favoriten, selbst eintragen |
+| Eigener Server | Automaten, Meldungen, Preise, Abstimmungen, Bestätigungen, Favoriten und Fotos teilen; Konto mit E-Mail und Passwort |
+| Darstellung | Hell/Dunkel, Material You, reduzierte Animationen |
 
-Server (Supabase mit PostGIS), Anmeldung, gemeinsame Daten, Foto-Upload, Betreiberkonten und Moderation.
+**Ohne Server** bleibt alles auf dem Gerät. Teilen von Preisen und Fotos geht bisher mit der eingebauten Datenbank (SQLite), noch nicht mit PostgreSQL.
 
-## Bauen
+### Geplant
+Foto-Freigabe und Moderation · Betreiberkonten · [Website und Web-App](docs/website-plan.md)
 
-GitHub Actions baut die APK bei jedem Push auf `main` und `claude/**` ([Workflow](.github/workflows/apk.yml)) und legt sie als Vorab-Release ab. Der Ordner `android/` wird dabei erzeugt und liegt nicht im Repository.
+### Aufbau
+| Ordner | Inhalt |
+|---|---|
+| `lib/`, `test/` | die App (Flutter) |
+| `server/` | Server in Dart, SQLite oder PostgreSQL ([Anleitung](server/README.md)) |
+| `server_app/` | der Server als eigene Android-App |
+| `db/` | PostgreSQL-Schema mit PostGIS ([Anleitung](db/README.md)) |
+| `ci/`, `.github/` | automatische Builds und Tests |
 
-Lokal, mit installiertem Flutter und Android-SDK:
+### Selbst bauen
+GitHub Actions baut bei jedem Push auf `main`, `claude/**`, `codex/**` und `opencode/**`. Lokal mit Flutter und Android-SDK (diese lokale Folge ist nicht eigens getestet; verbindlich ist der [Workflow](.github/workflows/apk.yml)):
 
 ```bash
 flutter create --platforms=android --org de.fetzcrafter --project-name vendifind .
@@ -36,16 +47,42 @@ flutter test
 flutter build apk --release
 ```
 
-Der Signierschlüssel unter `ci/` ist nur für Testversionen gedacht.
+Der Schlüssel unter `ci/` ist nur für Testversionen.
 
-## Mitarbeit
+### Sicherheit und Datenschutz
+Suchen geht ohne Konto. Der Server verschlüsselt selbst nicht: ohne HTTPS-Proxy nur im eigenen WLAN betreiben. Die Anmeldung ist noch nicht für den Internetbetrieb freigegeben. Datenschutzerklärung und Impressum fehlen noch.
 
-Aufgaben werden im Trello-Board „Vendifind“ verteilt. Jede Aufgabe bekommt einen eigenen Branch und einen Pull Request, nie direkt auf `main`.
+Mitmachen: [CONTRIBUTING.md](CONTRIBUTING.md) · Lizenz: [Apache 2.0](LICENSE) · Kartendaten © OpenStreetMap-Mitwirkende (ODbL); die öffentlichen Kartenkacheln und die Adresssuche sind nur für Tests gedacht.
 
-## Hinweise
+---
 
-Kartendaten © OpenStreetMap-Mitwirkende (ODbL). Die öffentlichen Kartenkacheln und die Adresssuche sind nur für Tests gedacht, nicht für den Echtbetrieb.
+## English
 
-## Lizenz
+Vendifind shows vending machines, ATMs, automated kiosks and 24/7 shops on a map. The app is currently German only.
 
-[Apache 2.0](LICENSE)
+> **Alpha.** For trying out, not for daily use. APKs are published as pre-releases under [Releases](../../releases).
+
+### Available today
+| Area | Features |
+|---|---|
+| Map and search | OpenStreetMap, own location, place search, filters (open, verified, payment, radius) |
+| Data | machines and 24/7 shops loaded automatically from OpenStreetMap, cached on the device |
+| Machines | details, route, prices and voting, report empty/broken, favourites, add your own |
+| Own server | share machines, reports, prices, votes, confirmations, favourites and photos; e-mail and password accounts |
+| Appearance | light/dark, Material You, reduced motion |
+
+**Without a server** everything stays on the device. Sharing prices and photos works with the built-in database (SQLite), not yet with PostgreSQL.
+
+### Planned
+Photo approval and moderation · operator accounts · [website and web app](docs/website-plan.md)
+
+### Layout
+`lib/`, `test/` app (Flutter) · `server/` Dart server, SQLite or PostgreSQL · `server_app/` the server as an Android app · `db/` PostgreSQL schema with PostGIS · `ci/`, `.github/` builds and tests
+
+### Building
+GitHub Actions builds every push to `main`, `claude/**`, `codex/**` and `opencode/**`. To build locally, use the commands in the German section above (that local sequence has not been tested separately; the [workflow](.github/workflows/apk.yml) is authoritative).
+
+### Security and privacy
+Searching needs no account. The server does not encrypt by itself: without an HTTPS proxy, run it on your own Wi-Fi only. Sign-in is not yet approved for internet use. Privacy policy and legal notice are still missing.
+
+Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) · License: [Apache 2.0](LICENSE) · Map data © OpenStreetMap contributors (ODbL); the public map tiles and address search are for testing only.

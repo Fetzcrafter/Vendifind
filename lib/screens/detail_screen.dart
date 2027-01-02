@@ -1,10 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../design.dart';
+import '../freshness.dart';
 import '../models.dart';
 import '../state.dart';
 import '../widgets.dart';
 import 'demo_screens.dart';
+import 'server_details.dart';
+import 'vision_screen.dart';
+import '../art.dart';
+import '../vendi.dart';
 
 Future<void> openMachine(BuildContext context, Machine m) async {
   if (m.category.adult && !await ensureAdult(context)) return;
@@ -26,10 +32,30 @@ class DetailScreen extends StatelessWidget {
     if (!ok && context.mounted) showMessage(context, 'Keine passende App gefunden.');
   }
 
+  /// Meldung lokal merken und, wenn möglich, für andere sichtbar machen.
+  Future<void> _status(BuildContext context, String kind, String? text) async {
+    final state = AppScope.of(context);
+    state.report(machine.id, text);
+    final api = state.detailApi;
+    var shared = false;
+    if (api != null && state.canShare) {
+      try {
+        await api.setStatus(machine.id, kind);
+        shared = true;
+        freshnessChanged.value++;
+      } catch (e) {
+        state.logError(errorText(e));
+      }
+    }
+    if (!context.mounted) return;
+    final done = kind.isEmpty ? 'Zurückgenommen' : 'Gemeldet';
+    showMessage(context,
+        shared ? '$done, auch auf dem Server.' : '$done (nur auf diesem Gerät gespeichert).');
+  }
+
   Future<void> _addPrice(BuildContext context) async {
     final state = AppScope.of(context);
-    final product = await showDialog<Product>(
-        context: context, builder: (_) => const _PriceDialog());
+    final product = await askPrice(context);
     if (product != null) state.addProduct(machine.id, product);
   }
 
@@ -50,13 +76,15 @@ class DetailScreen extends StatelessWidget {
       appBar: AppBar(
         title: Text(machine.category.label),
         actions: [
+          const VendiButton('detail'),
           IconButton(
             tooltip: favorite ? 'Aus Favoriten entfernen' : 'Zu Favoriten hinzufügen',
             icon: AnimatedSwitcher(
               duration: MediaQuery.of(context).disableAnimations
                   ? Duration.zero
-                  : const Duration(milliseconds: 200),
-              transitionBuilder: (child, a) => ScaleTransition(scale: a, child: child),
+                  : const Duration(milliseconds: 500),
+              transitionBuilder: (child, a) => ScaleTransition(
+                  scale: CurvedAnimation(parent: a, curve: Curves.elasticOut), child: child),
               child: Icon(favorite ? Icons.favorite : Icons.favorite_border,
                   key: ValueKey(favorite)),
             ),
@@ -67,9 +95,54 @@ class DetailScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text(machine.name, style: Theme.of(context).textTheme.headlineSmall),
-          const SizedBox(height: 8),
-          Text(statusLine(state, machine)),
+          MachineScene(
+              category: machine.category,
+              open: report == null ? machine.isOpen(DateTime.now()) : null),
+          const SizedBox(height: 12),
+          DropIn(
+            child: Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(24),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    machine.category.color.withValues(alpha: 0.38),
+                    machine.category.color.withValues(alpha: 0.06),
+                  ],
+                ),
+              ),
+              child: Row(
+                children: [
+                  MachinePin(
+                      category: machine.category,
+                      open: report == null ? machine.isOpen(DateTime.now()) : null),
+                  const SizedBox(width: 18),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(machine.name,
+                            style: Theme.of(context)
+                                .textTheme
+                                .headlineSmall
+                                ?.copyWith(fontWeight: FontWeight.w800)),
+                        const SizedBox(height: 4),
+                        Text(statusLine(state, machine)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (state.detailApi != null)
+            FreshnessCard(
+              key: ValueKey('frisch|${state.serverUrl}|${state.token}|${machine.id}'),
+              api: state.detailApi!,
+              machine: machine.id,
+            ),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
@@ -98,41 +171,74 @@ class DetailScreen extends StatelessWidget {
             runSpacing: 8,
             children: [
               OutlinedButton(
-                  onPressed: () {
+                  onPressed: () async {
                     state.confirm(machine.id);
-                    showMessage(context, 'Bestätigt (nur auf diesem Gerät gespeichert).');
+                    celebrate(context);
+                    final api = state.detailApi;
+                    var shared = false;
+                    if (api != null && state.canShare) {
+                      try {
+                        await api.confirm(machine.id);
+                        shared = true;
+                        freshnessChanged.value++;
+                      } catch (e) {
+                        state.logError(errorText(e));
+                      }
+                    }
+                    if (!context.mounted) return;
+                    showMessage(
+                        context,
+                        shared
+                            ? 'Bestätigt und an den Server gesendet.'
+                            : 'Bestätigt (nur auf diesem Gerät gespeichert).');
                   },
                   child: const Text('Alles stimmt')),
               if (report == null) ...[
                 OutlinedButton(
-                    onPressed: () => state.report(machine.id, 'Als leer gemeldet'),
+                    onPressed: () => _status(context, 'empty', 'Als leer gemeldet'),
                     child: const Text('Leer')),
                 OutlinedButton(
-                    onPressed: () => state.report(machine.id, 'Als defekt gemeldet'),
+                    onPressed: () => _status(context, 'broken', 'Als defekt gemeldet'),
                     child: const Text('Defekt')),
               ] else
                 OutlinedButton(
-                    onPressed: () => state.report(machine.id, null),
+                    onPressed: () => _status(context, '', null),
                     child: const Text('Meldung zurücknehmen')),
             ],
           ),
           title('Öffnungszeiten'),
           Text(machine.openingHours ?? 'Unbekannt'),
           title('Produkte und Preise'),
-          if (products.isEmpty) const Text('Noch keine Angaben.'),
+          if (products.isEmpty && state.detailApi == null)
+            const VendiNote('Noch keine Preise. Kennst du einen?'),
           for (var i = 0; i < products.length; i++) _productCard(context, state, products[i], i),
-          OutlinedButton.icon(
-            onPressed: () => _addPrice(context),
-            icon: const Icon(Icons.add),
-            label: const Text('Produkt oder Preis ergänzen'),
-          ),
+          if (state.detailApi == null)
+            OutlinedButton.icon(
+              onPressed: () => _addPrice(context),
+              icon: const Icon(Icons.add),
+              label: const Text('Produkt oder Preis ergänzen'),
+            )
+          else
+            ServerDetails(
+              key: ValueKey('${state.serverUrl}|${state.token}|${machine.id}'),
+              machine: machine,
+              api: state.detailApi!,
+              canShare: state.canShare,
+            ),
           title('Zahlungsarten'),
           if (machine.payments.isEmpty)
             const Text('Unbekannt')
           else
             Wrap(spacing: 8, children: [for (final p in machine.payments) Chip(label: Text(p))]),
+          if (state.demoPreorder || state.demoVision) title('Demo'),
+          if (state.demoVision)
+            FilledButton.tonalIcon(
+              onPressed: () => Navigator.push(
+                  context, MaterialPageRoute<void>(builder: (_) => const VisionScreen())),
+              icon: const Icon(Icons.redeem),
+              label: const Text('Überraschungstüten (Demo)'),
+            ),
           if (state.demoPreorder) ...[
-            title('Demo'),
             FilledButton.tonalIcon(
               onPressed: () => Navigator.push(context,
                   MaterialPageRoute<void>(builder: (_) => PreorderDemo(machine: machine))),
@@ -150,6 +256,7 @@ class DetailScreen extends StatelessWidget {
     final mine = state.votes[key] ?? 0;
     return Card(
       child: ListTile(
+        leading: ProductArt(name: p.name, category: machine.category),
         title: Text('${p.name} · ${formatPrice(p.price)}'),
         subtitle: Text(p.fromOperator ? 'Vom Betreiber (Beispiel)' : 'Aus der Community'),
         trailing: p.fromOperator
@@ -158,11 +265,13 @@ class DetailScreen extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   TextButton.icon(
+                    style: _voteStyle,
                     onPressed: () => state.vote(key, 1),
                     icon: Icon(mine == 1 ? Icons.thumb_up : Icons.thumb_up_outlined, size: 18),
                     label: Text('${p.up + (mine == 1 ? 1 : 0)}'),
                   ),
                   TextButton.icon(
+                    style: _voteStyle,
                     onPressed: () => state.vote(key, -1),
                     icon: Icon(mine == -1 ? Icons.thumb_down : Icons.thumb_down_outlined, size: 18),
                     label: Text('${p.down + (mine == -1 ? 1 : 0)}'),
@@ -174,10 +283,17 @@ class DetailScreen extends StatelessWidget {
   }
 }
 
+/// Schmale Knöpfe, damit Name und Preis in eine Zeile passen.
+final _voteStyle = TextButton.styleFrom(
+    padding: const EdgeInsets.symmetric(horizontal: 6), minimumSize: const Size(48, 40));
+
 double? parsePrice(String text) {
   final value = double.tryParse(text.trim().replaceAll(',', '.'));
   return value == null || !value.isFinite || value <= 0 || value > 1000 ? null : value;
 }
+
+Future<Product?> askPrice(BuildContext context) =>
+    showDialog<Product>(context: context, builder: (_) => const _PriceDialog());
 
 class _PriceDialog extends StatefulWidget {
   const _PriceDialog();
