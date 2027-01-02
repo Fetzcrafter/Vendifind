@@ -5,6 +5,8 @@ import 'package:latlong2/latlong.dart';
 import '../models.dart';
 import '../state.dart';
 import '../widgets.dart';
+import '../art.dart';
+import '../vendi.dart';
 
 class SuggestScreen extends StatefulWidget {
   const SuggestScreen({super.key, required this.start});
@@ -41,17 +43,27 @@ class _SuggestScreenState extends State<SuggestScreen> {
       source: Source.user,
       description: _description.text.trim(),
     ));
-    showMessage(context, 'Gespeichert, nur auf diesem Gerät.');
+    showMessage(
+        context,
+        state.serverUrl.isEmpty
+            ? 'Gespeichert, nur auf diesem Gerät.'
+            : state.serverAccounts && state.token.isEmpty
+                ? 'Gespeichert. Zum Teilen im Profil anmelden.'
+                : 'Gespeichert, wird an den Server gesendet.');
+    celebrate(context);
     Navigator.pop(context);
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Automat vorschlagen')),
+      appBar: AppBar(
+          title: const Text('Automat vorschlagen'), actions: const [VendiButton('suggest')]),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          MachineScene(category: _category, open: true, height: 130),
+          const SizedBox(height: 12),
           const Text('Karte verschieben, bis der Pin am richtigen Ort steht.'),
           const SizedBox(height: 8),
           SizedBox(
@@ -68,10 +80,11 @@ class _SuggestScreenState extends State<SuggestScreen> {
                   ),
                   children: [
                     TileLayer(
-                      urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                      urlTemplate: AppScope.of(context).mapServices.tileUrl,
                       userAgentPackageName: 'de.fetzcrafter.vendifind',
                     ),
-                    const SimpleAttributionWidget(source: Text('OpenStreetMap-Mitwirkende')),
+                    SimpleAttributionWidget(
+                        source: Text(AppScope.of(context).mapServices.credit)),
                   ],
                 ),
                 const IgnorePointer(
