@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:vendifind_server/vendifind_server.dart';
 
@@ -60,6 +61,60 @@ class _SettingsPageState extends State<SettingsPage> {
     Navigator.pop(context);
   }
 
+  void _tell(String text) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _backup() async {
+    final store = widget.server?.store;
+    if (store is! SqliteStore) return;
+    final temp = File('${widget.file.parent.path}/sicherung.tmp');
+    try {
+      store.backup(temp);
+      final now = DateTime.now().toIso8601String().substring(0, 10);
+      final target = await FilePicker.saveFile(
+          fileName: 'vendifind-sicherung-$now.db', bytes: await temp.readAsBytes());
+      if (target != null) {
+        widget.server?.monitor.log('info', 'sicherung', 'Gespeichert');
+        _tell('Sicherung gespeichert.');
+      }
+    } catch (e) {
+      _tell('Sichern fehlgeschlagen: $e');
+    } finally {
+      if (temp.existsSync()) temp.deleteSync();
+    }
+  }
+
+  Future<void> _restore() async {
+    final temp = File('${widget.file.parent.path}/wiederherstellen.tmp');
+    try {
+      final picked = await FilePicker.pickFile();
+      if (picked == null || !mounted) return;
+      final sure = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Alle jetzigen Daten ersetzen?'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(context, false), child: const Text('Abbrechen')),
+            FilledButton(
+                onPressed: () => Navigator.pop(context, true), child: const Text('Ersetzen')),
+          ],
+        ),
+      );
+      if (sure != true) return;
+      await temp.writeAsBytes(await picked.readAsBytes(), flush: true);
+      SqliteStore.restore(temp, File('${widget.file.parent.path}/server.db'));
+      _tell('Wiederhergestellt.');
+    } on FormatException catch (e) {
+      _tell(e.message);
+    } catch (e) {
+      _tell('Wiederherstellen fehlgeschlagen: $e');
+    } finally {
+      if (temp.existsSync()) temp.deleteSync();
+    }
+  }
+
   Widget _field(String key, TextEditingController controller, String label, [String? hint]) =>
       Padding(
         padding: const EdgeInsets.only(bottom: 16),
@@ -88,6 +143,28 @@ class _SettingsPageState extends State<SettingsPage> {
           _field('attribution', _attribution, 'Quellenangabe auf der Karte',
               'Nur falls dein Kartendienst das verlangt.'),
           FilledButton(onPressed: _save, child: const Text('Speichern')),
+          const SizedBox(height: 24),
+          Text('Datensicherung', style: Theme.of(context).textTheme.titleMedium),
+          const Text('Die Sicherung enthält E-Mail-Adressen und Passwort-Hashes. '
+              'Nur an einem sicheren Ort aufbewahren.'),
+          ListTile(
+            leading: const Icon(Icons.save_alt),
+            title: const Text('Sicherung speichern'),
+            subtitle: Text(widget.server == null
+                ? 'Dafür den Server starten.'
+                : 'Geht im laufenden Betrieb.'),
+            enabled: widget.server != null,
+            onTap: _backup,
+          ),
+          ListTile(
+            leading: const Icon(Icons.restore),
+            title: const Text('Sicherung wiederherstellen'),
+            subtitle: Text(widget.server == null
+                ? 'Ersetzt alle jetzigen Daten.'
+                : 'Dafür den Server beenden.'),
+            enabled: widget.server == null,
+            onTap: _restore,
+          ),
         ],
       ),
     );

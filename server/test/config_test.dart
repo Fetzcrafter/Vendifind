@@ -25,4 +25,33 @@ void main() {
     expect(config.publicJson().containsKey('port'), false);
     dir.deleteSync(recursive: true);
   });
+
+  test('Sichern und Wiederherstellen', () async {
+    final dir = Directory.systemTemp.createTempSync('vendifind');
+    final file = File('${dir.path}/daten.db');
+    final copy = File('${dir.path}/sicherung.db');
+    Map<String, dynamic> machine(String id) => {
+          'id': id,
+          'name': 'Automat',
+          'category': 'snack',
+          'lat': 50.0,
+          'lon': 8.0,
+          'description': '',
+          'hours': null,
+        };
+    var store = SqliteStore(file);
+    await store.add(machine('a'), null);
+    store.backup(copy);
+    await store.add(machine('b'), null);
+    await store.close();
+
+    final junk = File('${dir.path}/quatsch.db')..writeAsStringSync('kein sqlite ' * 100);
+    expect(() => SqliteStore.restore(junk, file), throwsFormatException);
+    SqliteStore.restore(copy, file);
+    store = SqliteStore(file);
+    expect(store.count, 1);
+    await store.close();
+    expect(File('${file.path}.alt').existsSync(), true);
+    dir.deleteSync(recursive: true);
+  });
 }

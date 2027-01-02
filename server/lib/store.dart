@@ -145,6 +145,37 @@ class SqliteStore extends Store implements DetailStore, AdminStore {
 
   int get count => _rows('machines');
 
+  /// Schreibt eine vollständige, in sich stimmige Kopie, auch während der Server läuft.
+  /// Sie enthält E-Mail-Adressen und Passwort-Hashes.
+  void backup(File target) {
+    if (target.existsSync()) target.deleteSync();
+    _db.execute('vacuum into ?', [target.path]);
+  }
+
+  /// Ersetzt die Ablage durch eine Sicherung; der Server muss beendet sein. Die bisherige
+  /// bleibt als `.alt` liegen. Wirft [FormatException], wenn [source] keine Sicherung ist.
+  static void restore(File source, File target) {
+    try {
+      final db = sqlite3.open(source.path, mode: OpenMode.readOnly);
+      try {
+        db.select('select id, name, category, lat, lon from machines limit 1');
+        if (db.select('pragma quick_check').first.values.first != 'ok') {
+          throw const FormatException('Die Datei ist beschädigt.');
+        }
+      } finally {
+        db.close();
+      }
+    } on SqliteException {
+      throw const FormatException('Das ist keine Vendifind-Sicherung.');
+    }
+    if (target.existsSync()) target.copySync('${target.path}.alt');
+    for (final suffix in ['-wal', '-shm', '-journal']) {
+      final extra = File('${target.path}$suffix');
+      if (extra.existsSync()) extra.deleteSync();
+    }
+    source.copySync(target.path);
+  }
+
   static Map<String, dynamic> _machine(Row r) => {
         'id': r['id'],
         'name': r['name'],
