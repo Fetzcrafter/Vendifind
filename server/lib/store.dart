@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -53,25 +54,25 @@ abstract class AccountStore extends Store {
 /// angesprochen, damit es auch für Einträge aus OpenStreetMap geht.
 /// [voter] ist das Konto, ohne Konten eine zufällige Geräte-Kennung.
 abstract class DetailStore {
-  Map<String, dynamic> details(String machine, String? voter);
-  void addProduct(String machine, String name, int cents, String voter);
+  FutureOr<Map<String, dynamic>> details(String machine, String? voter);
+  FutureOr<void> addProduct(String machine, String name, int cents, String voter);
 
   /// false, wenn es das Produkt nicht gibt. [value] 0 nimmt die Stimme zurück.
-  bool vote(int product, String voter, int value);
-  void confirm(String machine, String voter);
-  void setStatus(String machine, String voter, String kind);
-  bool deleteProduct(int id, String voter);
-  List<String> favorites(String voter);
-  void setFavorite(String voter, String machine, bool on);
-  int addPhoto(String machine, String voter, Uint8List data);
-  Uint8List? photo(int id);
-  bool reportPhoto(int id, String voter);
+  FutureOr<bool> vote(int product, String voter, int value);
+  FutureOr<void> confirm(String machine, String voter);
+  FutureOr<void> setStatus(String machine, String voter, String kind);
+  FutureOr<bool> deleteProduct(int id, String voter);
+  FutureOr<List<String>> favorites(String voter);
+  FutureOr<void> setFavorite(String voter, String machine, bool on);
+  FutureOr<int> addPhoto(String machine, String voter, Uint8List data);
+  FutureOr<Uint8List?> photo(int id);
+  FutureOr<bool> reportPhoto(int id, String voter);
 
   /// false, wenn es das Foto nicht gibt. [value] 0 nimmt die Stimme zurück.
-  bool votePhoto(int id, String voter, int value);
+  FutureOr<bool> votePhoto(int id, String voter, int value);
 
   /// Nur eigene Fotos.
-  bool deletePhoto(int id, String voter);
+  FutureOr<bool> deletePhoto(int id, String voter);
 }
 
 const _maxMachines = 100000;
@@ -461,7 +462,11 @@ class SqliteStore extends Store implements DetailStore, AdminStore {
 
 /// Betreiber-Anfragen. Entschieden wird nur dort, wo der Server läuft, nie über das Netz.
 abstract class ClaimStore {
-  void requestClaim(String machine, String user, String name, String note);
+  /// Offene zuerst.
+  FutureOr<List<Map<String, dynamic>>> claims();
+  FutureOr<bool> decideClaim(int id, bool approve);
+  FutureOr<List<String>> verifiedMachines();
+  FutureOr<void> requestClaim(String machine, String user, String name, String note);
 }
 
 /// Wie [SqliteStore], zusätzlich mit Konten.

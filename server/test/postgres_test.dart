@@ -1,6 +1,7 @@
 // Läuft nur mit einer eingerichteten Datenbank (siehe .github/workflows/db-test.yml).
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:vendifind_server/postgres_store.dart';
@@ -79,5 +80,68 @@ void main() {
 
     client.close(force: true);
     await server.stop();
+  }, skip: url == null ? 'keine Testdatenbank' : null);
+
+  test('Preise, Fotos, Betreiber, Verwaltung und Dev-Rechte wie mit SQLite', () async {
+    final store = await PostgresStore.open(url!, password: Platform.environment['PGPASSWORD']);
+    final hash = hashPassword('ein-langes-passwort');
+    final wirt = (await store.register('wirt@example.org', hash))!;
+    final gast = (await store.register('gast@example.org', hash))!;
+
+    await store.addProduct('osm-5', 'Cola', 300, gast);
+    await store.requestClaim('osm-5', wirt, 'Hof', 'Mein Hof');
+    final claim = (await store.claims()).single;
+    expect(claim['email'], 'wirt@example.org');
+    expect(await store.adminAction('claim-approve', claim['id'] as int), true);
+    expect(await store.verifiedMachines(), ['osm-5']);
+    await store.addProduct('osm-5', 'Eier', 350, wirt);
+    var details = await store.details('osm-5', wirt);
+    final products = details['products'] as List;
+    expect(products.map((p) => p['operator']), [true, false]);
+    final cola = products.last['id'] as int;
+    expect(await store.vote(cola, wirt, 1), true);
+    expect(await store.vote(cola, wirt, -1), true);
+    await store.setStatus('osm-5', gast, 'empty');
+    await store.setFavorite(gast, 'osm-5', true);
+    expect(await store.favorites(gast), ['osm-5']);
+    final photo = await store.addPhoto('osm-5', gast, Uint8List.fromList([1, 2, 3]));
+    expect(await store.photo(photo), [1, 2, 3]);
+    expect(await store.votePhoto(photo, wirt, 1), true);
+    details = await store.details('osm-5', null);
+    expect((details['products'] as List).last['down'], 1);
+    expect(details['status']['count'], 1);
+    expect((details['photos'] as List).single['up'], 1);
+    await store.confirm('osm-5', gast);
+    expect((await store.details('osm-5', gast))['status']['count'], 0);
+    expect(await store.deleteProduct(cola, wirt), true);
+
+    await store.reportPhoto(photo, wirt);
+    final admin = await store.adminData();
+    expect((admin['photos'] as List).single['id'], photo);
+    expect(await store.adminAction('photo-keep', photo), true);
+    // Meldung und Automat stammen aus dem Test davor.
+    final report = (admin['reports'] as List).first['id'] as int;
+    expect(await store.adminAction('report-done', report), true);
+    final row = (admin['machines'] as List).first['row'] as int;
+    expect(await store.adminAction('machine-delete', row), true);
+
+    expect((await store.devLogin(gast, 'geraet1', 'Handy', 'h1')).rights, isEmpty);
+    final device = (await store.devDevices()).single['id'] as int;
+    expect(await store.grantDevice(device, {'test'}), true);
+    expect((await store.devAccess('h1'))!.rights, {'test'});
+    await store.grantDevice(device, {'test'}, DateTime.now().subtract(const Duration(minutes: 1)));
+    expect((await store.devAccess('h1'))!.rights, isEmpty);
+    await store.startSession(gast, 's1');
+    final nr = (await store.users()).firstWhere((u) => u['email'] == 'gast@example.org')['id'];
+    expect(await store.blockUser(nr as int, true), true);
+    expect(await store.isBlocked(gast), true);
+    expect(await store.devAccess('h1'), null);
+    expect(await store.sessionUser('s1'), null);
+    expect(await store.auditLog(), isNotEmpty);
+
+    await store.deleteAccount(gast);
+    await store.deleteAccount(wirt);
+    expect(await store.claims(), isEmpty);
+    await store.close();
   }, skip: url == null ? 'keine Testdatenbank' : null);
 }

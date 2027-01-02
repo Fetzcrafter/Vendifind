@@ -1,16 +1,21 @@
 import 'package:postgres/postgres.dart';
 
+import 'postgres_details.dart';
 import 'store.dart';
 
 final _uuid = RegExp(
     r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
     caseSensitive: false);
 
-/// Ablage in PostgreSQL mit dem Schema aus db/. Die Rechte prüft die Datenbank.
-class PostgresStore extends AccountStore {
+/// Ablage in PostgreSQL mit dem Schema aus db/. Bei Automaten und Meldungen prüft die
+/// Datenbank die Rechte, alles unter `srv` ist nur für den Server.
+class PostgresStore extends AccountStore with PostgresDetails {
   PostgresStore._(this._pool);
 
   final Pool<void> _pool;
+
+  @override
+  Pool<void> get pool => _pool;
 
   /// [url]: postgres://vendifind_server@localhost:5432/vendifind
   static Future<PostgresStore> open(String url, {String? password}) async {
@@ -30,7 +35,8 @@ class PostgresStore extends AccountStore {
           sslMode: uri.queryParameters['sslmode'] == 'require' ? SslMode.require : SslMode.disable,
         ));
     // Beim Start scheitern, nicht erst bei der ersten Anfrage.
-    await pool.execute('select 1');
+    // Fehlt das, wurde db/platform/selfhosted_details.sql noch nicht ausgeführt.
+    await pool.execute('select 1 from srv.audit limit 0');
     return PostgresStore._(pool);
   }
 
@@ -199,6 +205,10 @@ class PostgresStore extends AccountStore {
     await _pool.execute(
         Sql.named('select app.set_password(cast(cast(@user as text) as uuid), @hash)'),
         parameters: {'user': user, 'hash': passwordHash});
+    await _pool.execute(
+        Sql.named('update srv.dev_devices set token_hash = null '
+            'where user_id = cast(cast(@user as text) as uuid)'),
+        parameters: {'user': user});
   }
 
   @override

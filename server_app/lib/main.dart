@@ -136,7 +136,7 @@ class _ServerPageState extends State<ServerPage> {
                   '↓${size(server.monitor.bytesIn)} ↑${size(server.monitor.bytesOut)}'),
               if (server.store case final SqliteStore store)
                 _fact(Icons.storage, 'Eingetragene Automaten', '${store.count}'),
-              if (server.store case final DevStore store)
+              if (server.store case final SqliteAccountStore store)
                 _fact(Icons.hourglass_empty, 'Geräte ohne Rechte',
                     '${store.devDevices().where((d) => (d['rights'] as String).isEmpty).length}'),
               _fact(Icons.info_outline, 'Version', serverVersion),
@@ -182,10 +182,10 @@ class _ServerPageState extends State<ServerPage> {
         : switch (_tab) {
             1 => NetworkPage(server: server),
             2 => LogPage(server: server),
-            3 => server.store is DevStore
-                ? RightsPage(store: server.store as DevStore)
+            3 => server.store is SqliteAccountStore
+                ? RightsPage(store: server.store as SqliteAccountStore)
                 : needsAccounts,
-            4 => ContentPage(store: server.store),
+            4 => ContentPage(store: server.store as SqliteStore),
             _ => _overview(context),
           };
     return Scaffold(

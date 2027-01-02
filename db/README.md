@@ -10,6 +10,7 @@ ist noch offen. Die App erreicht sie über den Server in `server/`.
 | `migrations/001…`, `002…` | `migrations/001…`, `002…` |
 | `platform/selfhosted_accounts.sql` | `platform/supabase_accounts.sql` |
 | `platform/selfhosted_sessions.sql` | – |
+| `platform/selfhosted_details.sql` | – |
 
 ## Idee
 - `machines`: Ort, Name, Kategorie, Herkunft. `operator_id` gesetzt = vom Betreiber bestätigt.

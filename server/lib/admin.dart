@@ -1,13 +1,15 @@
 /// Verwaltung im Browser, nur auf dem Rechner, auf dem der Server läuft.
 library;
 
+import 'dart:async';
+
 /// Was die Verwaltung an der Ablage sehen und ändern darf.
 abstract class AdminStore {
   /// Listen `claims`, `reports`, `photos` (gemeldete) und `machines`.
-  Map<String, dynamic> adminData();
+  FutureOr<Map<String, dynamic>> adminData();
 
   /// false, wenn es die Aktion oder den Eintrag nicht gibt.
-  bool adminAction(String action, int id);
+  FutureOr<bool> adminAction(String action, int id);
 }
 
 /// Seite ohne fremde Quellen. Fremde Texte werden nur über textContent eingesetzt.

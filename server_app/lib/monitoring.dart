@@ -78,8 +78,8 @@ class _LogPageState extends State<LogPage> {
     final store = widget.server.store;
     final lines = _filter == 'freigaben'
         ? [
-            if (store is DevStore)
-              for (final e in (store as DevStore).auditLog())
+            if (store is SqliteAccountStore)
+              for (final e in store.auditLog())
                 '${day(DateTime.fromMillisecondsSinceEpoch(e['at'] as int))}  ${e['text']}'
           ]
         : [

@@ -163,9 +163,11 @@ class VendifindServer {
       } else if (method == 'GET' && path.join('/') == 'dev/me') {
         await _devMe(request);
       } else if (method == 'GET' && path.join('/') == 'verified' && store is AdminStore) {
-        await _send(request, 200, {'ids': (store as SqliteStore).verifiedMachines()});
+        await _send(request, 200, {
+          'ids': store is ClaimStore ? await (store as ClaimStore).verifiedMachines() : const []
+        });
       } else if (shop != null && path.isNotEmpty && path[0] == 'shop') {
-        _requireTester(request);
+        await _requireTester(request);
         await _shop(request, shop!, method, path);
       } else if (path.isNotEmpty && path[0] == 'admin' && _isLocalAdmin(request)) {
         await _admin(request, method, path);
@@ -235,7 +237,7 @@ class VendifindServer {
       final machine = path[1];
       if (!_machineId.hasMatch(machine)) throw Rejected(400, 'id ist ungültig.');
       if (get && path[2] == 'details') {
-        await _send(request, 200, d.details(machine, await _voter(request)));
+        await _send(request, 200, await d.details(machine, await _voter(request)));
       } else if (post && path[2] == 'products') {
         final voter = await _requireVoter(request);
         final body = await _body(request);
@@ -244,12 +246,12 @@ class VendifindServer {
         if (name.isEmpty || price is! num || !price.isFinite || price <= 0 || price > 1000) {
           throw Rejected(400, 'Produkt oder Preis ist ungültig.');
         }
-        d.addProduct(machine, name, (price * 100).round(), voter);
+        await d.addProduct(machine, name, (price * 100).round(), voter);
         await _send(request, 201, {'ok': true});
       } else if (post && path[2] == 'confirm') {
         final voter = await _requireVoter(request);
         await _body(request);
-        d.confirm(machine, voter);
+        await d.confirm(machine, voter);
         await _send(request, 200, {'ok': true});
       } else if (post && path[2] == 'status') {
         final voter = await _requireVoter(request);
@@ -257,7 +259,7 @@ class VendifindServer {
         if (kind != '' && kind != 'empty' && kind != 'broken') {
           throw Rejected(400, 'kind ist ungültig.');
         }
-        d.setStatus(machine, voter, kind as String);
+        await d.setStatus(machine, voter, kind as String);
         await _send(request, 200, {'ok': true});
       } else if (post && path[2] == 'claim' && store is ClaimStore) {
         final voter = await _requireVoter(request);
@@ -265,7 +267,7 @@ class VendifindServer {
         final name = _text(body, 'name', 60);
         final note = _text(body, 'note', 200);
         if (note.isEmpty) throw Rejected(400, 'Bitte kurz begründen.');
-        (store as ClaimStore).requestClaim(machine, voter, name, note);
+        await (store as ClaimStore).requestClaim(machine, voter, name, note);
         await _send(request, 201, {'ok': true});
       } else if (post && path[2] == 'photos') {
         final voter = await _requireVoter(request);
@@ -274,7 +276,7 @@ class VendifindServer {
         }
         final clean = cleanJpeg(await _bytes(request, _maxPhoto));
         if (clean == null) throw Rejected(400, 'Das ist kein gültiges JPEG.');
-        await _send(request, 201, {'id': d.addPhoto(machine, voter, clean)});
+        await _send(request, 201, {'id': await d.addPhoto(machine, voter, clean)});
       } else {
         return false;
       }
@@ -284,13 +286,13 @@ class VendifindServer {
     if (path.length == 1 && path[0] == 'favorites') {
       if (get) {
         final voter = await _requireVoter(request);
-        await _send(request, 200, {'favorites': d.favorites(voter)});
+        await _send(request, 200, {'favorites': await d.favorites(voter)});
       } else if (post) {
         final voter = await _requireVoter(request);
         final body = await _body(request);
         final id = body['id'];
         if (id is! String || !_machineId.hasMatch(id)) throw Rejected(400, 'id ist ungültig.');
-        d.setFavorite(voter, id, body['on'] == true);
+        await d.setFavorite(voter, id, body['on'] == true);
         await _send(request, 200, {'ok': true});
       } else {
         return false;
@@ -302,19 +304,19 @@ class VendifindServer {
     if (number == null) return false;
     if (method == 'DELETE' && path.length == 2 && path[0] == 'products') {
       final voter = await _requireVoter(request);
-      if (!d.deleteProduct(number, voter)) throw Rejected(404, 'Preis nicht entfernbar.');
+      if (!await d.deleteProduct(number, voter)) throw Rejected(404, 'Preis nicht entfernbar.');
     } else if (post && path.length == 3 && path[0] == 'products' && path[2] == 'vote') {
       final voter = await _requireVoter(request);
       final value = (await _body(request))['value'];
       if (value != 1 && value != 0 && value != -1) throw Rejected(400, 'value ist ungültig.');
-      if (!d.vote(number, voter, value as int)) throw Rejected(404, 'Produkt unbekannt.');
+      if (!await d.vote(number, voter, value as int)) throw Rejected(404, 'Produkt unbekannt.');
     } else if (post && path.length == 3 && path[0] == 'photos' && path[2] == 'vote') {
       final voter = await _requireVoter(request);
       final value = (await _body(request))['value'];
       if (value != 1 && value != 0 && value != -1) throw Rejected(400, 'value ist ungültig.');
-      if (!d.votePhoto(number, voter, value as int)) throw Rejected(404, 'Foto unbekannt.');
+      if (!await d.votePhoto(number, voter, value as int)) throw Rejected(404, 'Foto unbekannt.');
     } else if (get && path.length == 2 && path[0] == 'photos') {
-      final data = d.photo(number);
+      final data = await d.photo(number);
       if (data == null) throw Rejected(404, 'Foto unbekannt.');
       request.response
         ..headers.contentType = ContentType('image', 'jpeg')
@@ -326,10 +328,10 @@ class VendifindServer {
     } else if (post && path.length == 3 && path[0] == 'photos' && path[2] == 'reports') {
       final voter = await _requireVoter(request);
       await _body(request);
-      if (!d.reportPhoto(number, voter)) throw Rejected(404, 'Foto unbekannt.');
+      if (!await d.reportPhoto(number, voter)) throw Rejected(404, 'Foto unbekannt.');
     } else if (method == 'DELETE' && path.length == 2 && path[0] == 'photos') {
       final voter = await _requireVoter(request);
-      if (!d.deletePhoto(number, voter)) throw Rejected(404, 'Kein eigenes Foto.');
+      if (!await d.deletePhoto(number, voter)) throw Rejected(404, 'Kein eigenes Foto.');
     } else {
       return false;
     }
@@ -406,10 +408,10 @@ class VendifindServer {
     }
     final admin = store as AdminStore;
     if (get && path.length == 2 && path[1] == 'data') {
-      return _send(request, 200, admin.adminData());
+      return _send(request, 200, await admin.adminData());
     }
     if (get && path.length == 3 && path[1] == 'photo' && store is DetailStore) {
-      final data = (store as DetailStore).photo(int.tryParse(path[2]) ?? -1);
+      final data = await (store as DetailStore).photo(int.tryParse(path[2]) ?? -1);
       if (data == null) throw Rejected(404, 'Foto unbekannt.');
       response
         ..headers.contentType = ContentType('image', 'jpeg')
@@ -420,7 +422,7 @@ class VendifindServer {
     if (post && path.length == 2 && path[1] == 'action') {
       final body = await _body(request);
       final id = body['id'];
-      if (id is! int || !admin.adminAction(_text(body, 'action', 20), id)) {
+      if (id is! int || !await admin.adminAction(_text(body, 'action', 20), id)) {
         throw Rejected(404, 'Eintrag unbekannt.');
       }
       return _send(request, 200, {'ok': true});
@@ -428,11 +430,11 @@ class VendifindServer {
     throw Rejected(404, 'Unbekannte Adresse.');
   }
 
-  void _requireTester(HttpRequest request) {
+  Future<void> _requireTester(HttpRequest request) async {
     final dev = store;
     if (openShop || dev is! DevStore) return;
     final token = request.headers.value('x-dev');
-    final access = token == null ? null : (dev as DevStore).devAccess(tokenHash(token));
+    final access = token == null ? null : await (dev as DevStore).devAccess(tokenHash(token));
     if (access == null || !access.rights.contains('test')) {
       throw Rejected(403, 'Dafür fehlt die Freigabe für den Testautomaten.');
     }
@@ -452,7 +454,7 @@ class VendifindServer {
     if (!_machineId.hasMatch(device)) throw Rejected(400, 'Geräte-Kennung ist ungültig.');
     final name = _text(body, 'deviceName', 40);
     final token = newToken();
-    final access = dev.devLogin(user, device, name.isEmpty ? 'Unbenannt' : name, tokenHash(token));
+    final access = await dev.devLogin(user, device, name.isEmpty ? 'Unbenannt' : name, tokenHash(token));
     if (access.rights.isEmpty) {
       monitor.log('warnung', 'dev', 'Gerät wartet auf Freigabe: $name');
       throw Rejected(403, 'Anfrage gespeichert. Bitte in der Server-App freigeben.');
@@ -464,7 +466,7 @@ class VendifindServer {
 
   Future<void> _devMe(HttpRequest request) async {
     final token = _token(request);
-    final access = token == null ? null : _devStore.devAccess(tokenHash(token));
+    final access = token == null ? null : await _devStore.devAccess(tokenHash(token));
     if (access == null) throw Rejected(401, 'Dev-Anmeldung ist nicht mehr gültig.');
     await _send(
         request, 200, {'rights': access.rights.toList(), 'expires': access.expires});
@@ -488,7 +490,7 @@ class VendifindServer {
       monitor.log('warnung', 'anmeldung', 'Fehlversuch von ${_address(request)}');
       throw Rejected(401, 'E-Mail oder Passwort falsch.');
     }
-    if (accounts is DevStore && (accounts as DevStore).isBlocked(found.$1)) {
+    if (accounts is DevStore && await (accounts as DevStore).isBlocked(found.$1)) {
       throw Rejected(403, 'Dieses Konto ist gesperrt.');
     }
     return found.$1;

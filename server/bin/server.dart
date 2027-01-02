@@ -4,7 +4,7 @@ import 'package:vendifind_server/postgres_store.dart';
 import 'package:vendifind_server/vendifind_server.dart';
 
 /// Start: vendifind-server [--port 8080] [--host 0.0.0.0] [--data daten.db] [--accounts] [--simulator] [--admin]
-/// Betreiber-Anfragen (nur SQLite mit Konten): --data daten.db --claims | --approve 3 | --reject 3
+/// Betreiber-Anfragen (Konten nötig): --data daten.db --claims | --approve 3 | --reject 3
 /// Dev-Rechte: --data daten.db --devices | --grant 1 --rights test,debug [--days 7] | --revoke 1
 /// Mit Konten: VENDIFIND_DB=postgres://vendifind_server@localhost/vendifind und PGPASSWORD.
 Future<void> main(List<String> args) async {
@@ -13,14 +13,22 @@ Future<void> main(List<String> args) async {
     return i >= 0 && i + 1 < args.length ? args[i + 1] : fallback;
   }
 
+  final database = option('database', Platform.environment['VENDIFIND_DB'] ?? '');
+  Future<Store> accountStore() async => database.isEmpty
+      ? SqliteAccountStore(File(option('data', 'vendifind-daten.db')))
+      : await PostgresStore.open(database, password: Platform.environment['PGPASSWORD']);
+
   if (args.any(const {'--claims', '--approve', '--reject'}.contains)) {
-    final store = SqliteAccountStore(File(option('data', 'vendifind-daten.db')));
+    final store = await accountStore();
+    final claims = store as ClaimStore;
     final approve = args.contains('--approve');
     if (approve || args.contains('--reject')) {
       final id = int.tryParse(option(approve ? 'approve' : 'reject', ''));
-      print(id != null && store.decideClaim(id, approve) ? 'Erledigt.' : 'Anfrage unbekannt.');
+      print(id != null && await claims.decideClaim(id, approve)
+          ? 'Erledigt.'
+          : 'Anfrage unbekannt.');
     }
-    for (final c in store.claims()) {
+    for (final c in await claims.claims()) {
       print('${c['id']}  ${c['status']}  ${c['email']}  ${c['name']}: ${c['note']}');
     }
     await store.close();
@@ -28,34 +36,33 @@ Future<void> main(List<String> args) async {
   }
 
   if (args.any(const {'--devices', '--grant', '--revoke'}.contains)) {
-    final store = SqliteAccountStore(File(option('data', 'vendifind-daten.db')));
+    final store = await accountStore();
+    final dev = store as DevStore;
     if (args.contains('--grant')) {
       final rights = option('rights', '').split(',').where(devRights.containsKey).toSet();
       final days = int.tryParse(option('days', ''));
       final ok = rights.isNotEmpty &&
-          store.grantDevice(int.tryParse(option('grant', '')) ?? -1, rights,
+          await dev.grantDevice(int.tryParse(option('grant', '')) ?? -1, rights,
               days == null ? null : DateTime.now().add(Duration(days: days)));
       print(ok ? 'Freigegeben.' : 'Gerät oder Rechte unbekannt: ${devRights.keys.join(',')}');
     } else if (args.contains('--revoke')) {
-      final ok = store.grantDevice(int.tryParse(option('revoke', '')) ?? -1, {});
+      final ok = await dev.grantDevice(int.tryParse(option('revoke', '')) ?? -1, {});
       print(ok ? 'Entzogen.' : 'Gerät unbekannt.');
     }
-    for (final d in store.devDevices()) {
+    for (final d in await dev.devDevices()) {
       print('${d['id']}  ${d['email']}  ${d['name']}  [${d['rights']}]');
     }
     await store.close();
     return;
   }
 
-  final database = option('database', Platform.environment['VENDIFIND_DB'] ?? '');
   final VendifindServer server;
   if (database.isEmpty) {
     final file = File(option('data', 'vendifind-daten.db'));
     server = VendifindServer.withStore(
         args.contains('--accounts') ? SqliteAccountStore(file) : SqliteStore(file));
   } else {
-    server = VendifindServer.withStore(
-        await PostgresStore.open(database, password: Platform.environment['PGPASSWORD']));
+    server = VendifindServer.withStore(await accountStore());
   }
   if (args.contains('--simulator')) server.shop = Shop(SimulatedMachine());
   await server.start(address: option('host', '0.0.0.0'), port: int.parse(option('port', '8080')));
@@ -67,8 +74,6 @@ Future<void> main(List<String> args) async {
     print('Adresse für die App: $url');
   }
   if (args.contains('--admin')) {
-    print(server.store is AdminStore
-        ? 'Verwaltung (nur auf diesem Rechner, Link geheim halten): ${server.enableAdmin()}'
-        : 'Die Verwaltung gibt es noch nicht mit PostgreSQL.');
+    print('Verwaltung (nur auf diesem Rechner, Link geheim halten): ${server.enableAdmin()}');
   }
 }

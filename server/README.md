@@ -21,7 +21,7 @@ sperren. Nur mit der eingebauten Datenbank, noch nicht mit PostgreSQL.
 ## PostgreSQL
 1. PostgreSQL und PostGIS installieren, Datenbank `vendifind` anlegen.
 2. Als Datenbank-Administrator in `db/` ausführen: `platform/selfhosted.sql`, alle `migrations/*.sql`,
-   `platform/selfhosted_accounts.sql`, `platform/selfhosted_sessions.sql`.
+   `platform/selfhosted_accounts.sql`, `platform/selfhosted_sessions.sql`, `platform/selfhosted_details.sql`.
 3. Der Rolle `vendifind_server` auf dem Server ein Passwort geben (nie ins Repo).
 4. `VENDIFIND_DB=postgres://vendifind_server@localhost/vendifind` und `PGPASSWORD` setzen, Server starten.
 

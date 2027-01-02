@@ -40,7 +40,7 @@ jobs:
           {
             cd db
             createdb vf_server
-            for f in platform/selfhosted.sql migrations/*.sql platform/selfhosted_accounts.sql platform/selfhosted_sessions.sql; do
+            for f in platform/selfhosted.sql migrations/*.sql platform/selfhosted_accounts.sql platform/selfhosted_sessions.sql platform/selfhosted_details.sql; do
               psql -X -q -v ON_ERROR_STOP=1 -d vf_server -f "$f"
             done
             psql -X -q -v ON_ERROR_STOP=1 -d vf_server -c "alter role vendifind_server password 'nur-fuer-den-testlauf'"

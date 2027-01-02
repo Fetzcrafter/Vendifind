@@ -26,7 +26,7 @@ Widget _heading(BuildContext context, String text) => Padding(
 class RightsPage extends StatefulWidget {
   const RightsPage({super.key, required this.store});
 
-  final DevStore store;
+  final SqliteAccountStore store;
 
   @override
   State<RightsPage> createState() => _RightsPageState();
@@ -138,15 +138,15 @@ class _RightsPageState extends State<RightsPage> {
 class ContentPage extends StatefulWidget {
   const ContentPage({super.key, required this.store});
 
-  /// Ablage des laufenden Servers; muss auch [AdminStore] sein.
-  final Store store;
+  /// Ablage des laufenden Servers.
+  final SqliteStore store;
 
   @override
   State<ContentPage> createState() => _ContentPageState();
 }
 
 class _ContentPageState extends State<ContentPage> {
-  AdminStore get _admin => widget.store as AdminStore;
+  SqliteStore get _admin => widget.store;
 
   Future<void> _act(String action, Object? id, [String? question]) async {
     if (question != null && !await _sure(context, question)) return;
@@ -188,9 +188,8 @@ class _ContentPageState extends State<ContentPage> {
             trailing: _button(Icons.done, 'Erledigt', () => _act('report-done', r['id'])),
           ),
         _heading(context, 'Gemeldete Fotos (${rows('photos').length})'),
-        if (store is DetailStore)
-          for (final p in rows('photos'))
-            if ((store as DetailStore).photo(p['id'] as int) case final image?)
+        for (final p in rows('photos'))
+          if (store.photo(p['id'] as int) case final image?)
               Card(
                 margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                 child: Column(children: [
